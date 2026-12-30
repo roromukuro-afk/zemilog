@@ -5,6 +5,8 @@ import { importBackup } from '../db/backup'
 import { db, uid, type Member, type Rule } from '../db/schema'
 import { setSetting, useSettings, type Settings as S } from '../db/settings'
 import { listModels } from '../ai/gemini'
+import { registerKey } from '../ai/key'
+import { llmReady } from '../ai/llm'
 import { testSpeech, testText } from '../ai/selftest'
 import { applyRulesToAll, kick } from '../ai/transcribe'
 import { deleteModels, downloadModels, FULL_SET, modelReady, SPEAKER_SET } from '../engine/models'
@@ -29,6 +31,11 @@ export function Settings() {
   const load = (set: typeof FULL_SET) => t.run('音声モデルをダウンロードしています', async (signal) => { try { setDl(0); await downloadModels(set, s.modelBase, (a, b) => setDl(a / b), signal); toast('ダウンロードしました。オフラインでも使えます'); await db.recordings.where('asr').equals('error').modify({ asr: 'queued' }); void kick() } finally { setDl(null); refresh() } })
   const check = () => t.run('接続を確かめています', async () => { const m = await listModels(s.geminiKey); setModels(m); toast('Gemini に接続できました'); if (!m.includes(s.geminiAsrModel)) toast(`「${s.geminiAsrModel}」が見つかりません。モデル名を確認してください`, undefined, 7000) })
   const attempt = (k: string, label: string, f: (x: AbortSignal) => Promise<string>) => t.run(label, async (signal) => { setSaid(null); try { setSaid({ k, ok: true, text: await f(signal) }) } catch (e) { if (!signal.aborted) setSaid({ k, ok: false, text: errText(e) }) } })
+  /** 貼り付け・見分け・確認・切り替え・試運転までを一度に行う。iPhone は押した直後しか貼り付けを読めないので、最初に読む */
+  const paste = () => { const got = navigator.clipboard?.readText?.() ?? Promise.reject(new Error()); void t.run('キーを確かめています', async (signal, say) => {
+    const text = await got.catch(() => { throw new Error('コピーした内容を読めませんでした。もう一度押して「ペースト」を選ぶか、下の欄に貼り付けてください。') }), name = await registerKey(text)
+    toast(`${name} のキーを登録しました`); say('短い会話で試しています'); setSaid(null); try { setSaid({ k: 'text', ok: true, text: await testText(signal) }) } catch (e) { if (!signal.aborted) setSaid({ k: 'text', ok: false, text: `キーは登録しましたが、試運転に失敗しました。${errText(e)}` }) }
+  }) }
   const Said = ({ k }: { k: string }) => said?.k === k ? <p className={`note${said.ok ? '' : ' warn'}`} role="status">{said.ok ? '動作しました。' : ''}{said.text}</p> : null
   const set = <K extends keyof S>(k: K, v: S[K]) => { void setSetting(k, v) }
   const size = FULL_SET.reduce((a, m) => a + m.size, 0)
@@ -44,6 +51,7 @@ export function Settings() {
           <Row label="録音後すぐに文字起こしする"><Switch label="録音後すぐに文字起こしする" on={s.autoTranscribe} set={(v) => set('autoTranscribe', v)} /></Row>
         </section>
         <section className="col"><h2>論点整理・校正・資料作成のAI</h2>
+          {!llmReady(s) && <div className="note col"><b>AIのキーを登録する（任意）</b><span className="sub">1. 開いた画面でログインし、キーを作って「コピー」を押します。</span><a className="btn" style={{ color: 'var(--ink)', textDecoration: 'none' }} href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">キーを作る画面を開く（Gemini）</a><span className="sub">2. ここに戻って押すと、確認と設定まで自動で済みます。</span><button className="btn pri" disabled={!!t.busy} onClick={paste}>コピーしたキーで登録する</button><span className="tiny">Gemini の無料枠で送った内容は、Google の製品改善に使われることがあります。録音の音声は、上で「Gemini を使う」を選ばない限り送りません。Claude のキーもそのまま使えます。</span></div>}
           <div className="chips">{([['none', '使わない'], ['claude', 'Claude'], ['gemini', 'Gemini']] as const).map(([k, l]) => <button key={k} className="chip" aria-pressed={s.llm === k} onClick={() => set('llm', k)}>{l}</button>)}</div>
           {s.llm === 'none' && <p className="sub">AIなしでも、手がかり語による論点の下書き、用語の抽出、資料の組み立てが使えます。</p>}
           {s.llm === 'claude' && <><Text k="claudeKey" label="Claude APIキー" type="password" placeholder="sk-ant-…" /><Text k="claudeModel" label="モデル" /><p className="tiny">文字起こしの文章が Anthropic に送信され、30日間保持されます。<a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener noreferrer">キーを取得</a></p></>}
@@ -63,7 +71,7 @@ export function Settings() {
           <input ref={file} hidden type="file" multiple accept=".zip,application/zip" onChange={(e) => { const f = [...(e.target.files ?? [])]; e.target.value = ''; if (f.length) void t.run('読み込んでいます', async () => { const r = await importBackup(f); toast(`テーマ${r.pages}件、録音${r.recordings}件、文献${r.refs}件を読み込みました`); refresh() }) }} />
           <Link href="#/settings/trash" label="ごみ箱" n={`${counts?.trash ?? 0}件`} />
           <details><summary className="sub" style={{ minHeight: 40 }}>詳細設定</summary><Text k="modelBase" label="音声モデルの配布元" /></details>
-          <p className="tiny">端末内の文字起こしには SenseVoiceSmall（FunAudioLLM）、話者分離には pyannote segmentation 3.0 と 3D-Speaker CAM++ を使っています。</p></section>
+          <p className="tiny">端末内の文字起こしには SenseVoiceSmall（FunAudioLLM）、話者分離には pyannote segmentation 3.0 と 3D-Speaker CAM++、文字の読み取りには PP-OCRv5 を使っています。</p></section>
       </main>
       {exp && <BackupSheet t={t} onClose={() => setExp(false)} />}
     </div>

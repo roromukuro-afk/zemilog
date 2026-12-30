@@ -57,3 +57,13 @@ test('画像の文字をAIで読み取る: 画像を送り、結果を保存す�
   const here = page.url(); await setting(page, { llm: 'gemini' }); await page.goto(here); await page.getByRole('button', { name: 'AIで読み取る' }).click(); await expect.poll(() => seen.length).toBe(2); await expect(page.getByText(/字を読み取りました/)).toBeVisible()
   const g = seen[1].contents[0].parts; expect(g[0].inlineData.mimeType).toBe('image/jpeg'); expect(g[0].inlineData.data).toMatch(/^\/9j\//)
 })
+test('キーの登録: 貼り付けを1回押せば、確認・設定・試運転まで済む', async ({ page }) => {
+  const good = 'AIza' + 'a1_-Z'.repeat(7), bad = 'AIza' + 'b1_-Z'.repeat(7), claude = 'sk-ant-api03-' + 'x'.repeat(40); let clip = '買い物メモ'
+  await page.exposeFunction('__clip', () => clip); await page.addInitScript(() => { Object.defineProperty(navigator, 'clipboard', { value: { readText: () => (window as any).__clip() } }) })
+  await page.route('https://generativelanguage.googleapis.com/**', (r) => { if (r.request().method() === 'OPTIONS') return r.fulfill({ status: 204, headers: cors }); if (r.request().headers()['x-goog-api-key'] !== good) return r.fulfill({ status: 400, headers: cors, json: {} }); return r.fulfill({ headers: cors, json: r.request().url().includes('/models?') ? { models: [{ name: 'models/gemini-flash-latest', supportedGenerationMethods: ['generateContent'] }] } : { candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify({ items: [{ type: 'decision', text: '比較する' }, { type: 'todo', text: '質問紙の案' }] }) }] } }] } }) })
+  await page.route('https://api.anthropic.com/**', (r) => (r.request().method() === 'OPTIONS' ? r.fulfill({ status: 204, headers: { ...cors, 'access-control-allow-methods': '*' } }) : r.fulfill({ status: 401, headers: cors, json: { type: 'error', error: { type: 'authentication_error', message: 'x' } } })))
+  await setting(page, {}); const press = () => page.getByRole('button', { name: 'コピーしたキーで登録する' }).click(), chip = page.getByRole('button', { name: '使わない', pressed: true })
+  await page.screenshot({ path: 'shots/key.png', fullPage: true }); await press(); await expect(page.getByText(/キーではないようです/)).toBeVisible()
+  clip = bad; await press(); await expect(page.getByText(/APIキーが正しくありません/)).toBeVisible(); clip = claude; await press(); await expect(page.getByText(/Claude の APIキーが正しくない/)).toBeVisible(); await expect(chip).toBeVisible() // 誤ったキーは登録しない
+  clip = good; await press(); await expect(page.getByText('Gemini のキーを登録しました')).toBeVisible(); await expect(page.getByText(/動作しました。決定「比較する」/)).toBeVisible(); await expect(page.getByRole('button', { name: 'コピーしたキーで登録する' })).toHaveCount(0); await expect(page.getByLabel('Gemini APIキー')).toHaveValue(good); await expect(page.getByRole('button', { name: '端末内で処理', pressed: true })).toBeVisible()
+})

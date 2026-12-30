@@ -20,10 +20,25 @@ export async function askJson<T>(q: Ask): Promise<T> {
   return s.llm === 'claude' ? askClaude<T>(s, q) : askGemini<T>(s, q)
 }
 
-async function askClaude<T>(s: Settings, q: Ask): Promise<T> {
+async function claude(apiKey: string) {
   const { default: Anthropic } = await import('@anthropic-ai/sdk')
   // キーは利用者本人のもので、この端末から Anthropic へ直接送る
-  const client = new Anthropic({ apiKey: s.claudeKey, dangerouslyAllowBrowser: true, ...(import.meta.env.VITE_ANTHROPIC_BASE ? { baseURL: import.meta.env.VITE_ANTHROPIC_BASE } : {}) })
+  const client = new Anthropic({ apiKey, dangerouslyAllowBrowser: true, ...(import.meta.env.VITE_ANTHROPIC_BASE ? { baseURL: import.meta.env.VITE_ANTHROPIC_BASE } : {}) })
+  const explain = (e: unknown, model = ''): unknown =>
+    e instanceof Anthropic.AuthenticationError || e instanceof Anthropic.PermissionDeniedError ? new Error('Claude の APIキーが正しくないか、権限がありません。')
+      : e instanceof Anthropic.NotFoundError ? new Error(`Claude のモデル「${model}」が見つかりません。`)
+        : e instanceof Anthropic.RateLimitError ? new Error('Claude の利用上限に達しました。時間をおいてお試しください。')
+          : e instanceof Anthropic.APIConnectionError ? new Error('Claude に接続できません。通信状況を確認してください。')
+            : e instanceof Anthropic.APIError ? new Error(`Claude のエラー: ${e.message}`) : e
+  return { client, explain }
+}
+/** キーが使えるかだけを確かめる（モデルの一覧を取るだけで、料金はかからない） */
+export async function checkClaude(key: string) {
+  const { client, explain } = await claude(key)
+  try { await client.models.list({ limit: 1 }) } catch (e) { throw explain(e) }
+}
+async function askClaude<T>(s: Settings, q: Ask): Promise<T> {
+  const { client, explain } = await claude(s.claudeKey)
   try {
     const stream = client.beta.messages.stream({
       model: s.claudeModel, max_tokens: 64000, system: q.system,
@@ -39,12 +54,7 @@ async function askClaude<T>(s: Settings, q: Ask): Promise<T> {
     return JSON.parse(m.content.map((b) => (b.type === 'text' ? b.text : '')).join('')) as T
   } catch (e) {
     if (q.signal?.aborted) throw e
-    if (e instanceof Anthropic.AuthenticationError || e instanceof Anthropic.PermissionDeniedError) throw new Error('Claude の APIキーが正しくないか、権限がありません。')
-    if (e instanceof Anthropic.NotFoundError) throw new Error(`Claude のモデル「${s.claudeModel}」が見つかりません。`)
-    if (e instanceof Anthropic.RateLimitError) throw new Error('Claude の利用上限に達しました。時間をおいてお試しください。')
-    if (e instanceof Anthropic.APIConnectionError) throw new Error('Claude に接続できません。通信状況を確認してください。')
-    if (e instanceof Anthropic.APIError) throw new Error(`Claude のエラー: ${e.message}`)
-    throw e
+    throw explain(e, s.claudeModel)
   }
 }
 async function askGemini<T>(s: Settings, q: Ask): Promise<T> {
