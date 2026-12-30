@@ -64,7 +64,7 @@ async function askGemini<T>(s: Settings, q: Ask): Promise<T> {
     systemInstruction: { parts: [{ text: q.system }] },
     contents: [{ role: 'user', parts: [...(q.images ?? []).map((i) => ({ inlineData: { mimeType: i.mime, data: i.data } })), { text: q.prompt }] }],
     generationConfig: { responseFormat: { text: { mimeType: 'APPLICATION_JSON', schema: q.schema } } },
-  }, { signal: q.signal, hedge: q.effort === 'low' ? 10_000 : 60_000, onSwitch: tell })
+  }, { signal: q.signal, hedge: q.effort === 'low' ? 10_000 : 25_000, onSwitch: tell })
   if (r.promptFeedback?.blockReason) throw new Error('AIがこの内容の処理を断りました。')
   const fin = r.candidates?.[0]?.finishReason
   if (fin === 'MAX_TOKENS') throw new Error('出力が長くなりすぎました。範囲を狭めてお試しください。')

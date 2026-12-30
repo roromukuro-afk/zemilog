@@ -56,7 +56,7 @@ export async function generateText(key: string, model: string, body: object, o: 
       if (done) return
       if (next >= order.length) { if (!live.size) finish(() => ng(last instanceof ApiError && last.status === 429 ? last : new ApiError('Gemini が混み合っています。数分おいてからもう一度お試しください。', 503))); return }
       const m = order[next++], c = new AbortController(), t = setTimeout(() => c.abort(), o.limit ?? 180_000); live.set(m, c)
-      clearTimeout(timer); timer = setTimeout(() => void go(), o.hedge)
+      clearTimeout(timer); timer = setTimeout(() => void go(), next > 1 ? Math.min(o.hedge, 10_000) : o.hedge) // 2つ目からは混雑とみて早めに次へ
       generate(key, m, body, c.signal, 0).then((r) => finish(() => { live.delete(m); live.forEach((_, x) => avoid(x)); if (m !== model) o.onSwitch?.(m); ok(r) }), (e) => {
         live.delete(m); if (done) return
         const code = e instanceof ApiError ? e.status : 0
