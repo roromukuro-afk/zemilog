@@ -114,3 +114,12 @@ test('360px幅と暗い画面で、どの画面も横にはみ出さない', asy
   }
   await page.goto('/#/r/rec1'); await page.waitForTimeout(300); await page.screenshot({ path: 'shots/dark.png' })
 })
+
+test('字幕: 見本を見ながら SRT・VTT を書き出し、ブラウザーの字幕機能で読める', async ({ page }, info) => {
+  await load(page, 'r/rec1'); await expect(page.locator('.u').nth(5)).toBeVisible(); const open = async () => { await page.getByRole('button', { name: '録音の操作' }).click(); await page.getByRole('button', { name: '字幕を書き出す' }).click() }
+  const save = async () => { const [d] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: /枚の字幕を書き出す/ }).click()]), f = info.outputPath(d.suggestedFilename()); await d.saveAs(f); return { name: d.suggestedFilename(), body: fs.readFileSync(f, 'utf8') } }
+  await open(); await expect(page.getByLabel('字幕の見本')).toContainText('それでは'); await page.waitForTimeout(300); await page.screenshot({ path: 'shots/sub.png' }); const a = await save(); expect(a.name).toBe('第3回 ナッジと自己決定.srt'); expect(a.body).toMatch(/^1\r\n00:00:00,\d{3} --> 00:00:\d\d,\d{3}\r\n話者1：/); fs.copyFileSync(info.outputPath(a.name), 'test-results/sample.srt')
+  await expect(page.getByRole('dialog')).toHaveCount(0); await open(); await page.getByRole('button', { name: /^VTT/ }).click(); await page.getByRole('button', { name: '入れない' }).click(); await page.getByRole('button', { name: '14字' }).click(); await expect(page.getByLabel('字幕の見本')).not.toContainText('話者1：'); const b = await save(); expect(b.name).toMatch(/\.vtt$/)
+  const cues = await page.evaluate((v) => new Promise<{ t: string; s: number; e: number }[]>((ok) => { const m = document.createElement('video'), t = document.createElement('track'); t.src = URL.createObjectURL(new Blob([v], { type: 'text/vtt' })); t.default = true; t.onload = () => ok([...t.track.cues!].map((c) => ({ t: (c as VTTCue).text, s: c.startTime, e: c.endTime }))); m.append(t); document.body.append(m); t.track.mode = 'showing' }), b.body)
+  expect(cues.length).toBe(b.body.split(' --> ').length - 1); expect(cues.length).toBeGreaterThan(20); expect(cues.at(-1)!.e).toBeLessThan(120); cues.slice(1).forEach((c, i) => expect(c.s).toBeGreaterThanOrEqual(cues[i].e))
+})
