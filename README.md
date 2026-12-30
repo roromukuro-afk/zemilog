@@ -20,17 +20,14 @@
 
 ## スマホで使うには
 
-マイクは `https://` で開いたページでしか使えません。静的ファイルを置ける場所ならどこでも動きます。
+**https://zemilog.onrender.com** を開き、ブラウザーのメニューから「ホーム画面に追加」してください。ブラウザーによるデータの自動削除を受けにくくなります。
 
-```bash
-npm install
-npm run build      # dist/ ができる
-```
+録音やメモは開いた URL ごとに端末内へ保存されます。公開先を変えると別のアプリとして扱われるため、移るときは設定 > データ で書き出してから読み込んでください。
 
-- **GitHub Pages**: このリポジトリをGitHubに置き、Settings > Pages > Source を「GitHub Actions」にすると、push のたびに公開されます（`.github/workflows/pages.yml`）。
-- **Cloudflare Pages / Vercel / Netlify**: ビルドコマンド `npm run build`、出力先 `dist`。
+### 公開のしくみ
 
-開いたら、ブラウザーのメニューから「ホーム画面に追加」してください。ブラウザーによるデータの自動削除を受けにくくなります。
+Render の静的サイトとして公開しています。`main` に送ると自動で反映されます（ビルド `npm ci && npm run build`、公開フォルダー `dist`）。
+静的ファイルを置ける `https` の場所なら、Cloudflare Pages や Netlify などでも同じ設定で動きます。
 
 ## 文字起こしの方法
 
