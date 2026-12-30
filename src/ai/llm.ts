@@ -1,6 +1,6 @@
 /** 文章生成AIの共通窓口。JSON Schema どおりの結果だけを返す */
 import { getSettings, type Settings } from '../db/settings'
-import { generate, textOf } from './gemini'
+import { generateText, textOf } from './gemini'
 
 export class NoLLM extends Error { constructor() { super('AIが未設定です。設定画面で Claude か Gemini の APIキーを登録すると使えます。') } }
 export const llmReady = (s: Settings) => (s.llm === 'claude' && !!s.claudeKey) || (s.llm === 'gemini' && !!s.geminiKey)
@@ -57,12 +57,14 @@ async function askClaude<T>(s: Settings, q: Ask): Promise<T> {
     throw explain(e, s.claudeModel)
   }
 }
+let told = 0
+const tell = (m: string) => { if (Date.now() - told < 5 * 60_000) return; told = Date.now(); void import('../ui/kit').then((k) => k.toast(`標準のモデルが混み合っているため、${m} で処理しました`)) }
 async function askGemini<T>(s: Settings, q: Ask): Promise<T> {
-  const r = await generate(s.geminiKey, s.geminiModel, {
+  const r = await generateText(s.geminiKey, s.geminiModel, {
     systemInstruction: { parts: [{ text: q.system }] },
     contents: [{ role: 'user', parts: [...(q.images ?? []).map((i) => ({ inlineData: { mimeType: i.mime, data: i.data } })), { text: q.prompt }] }],
     generationConfig: { responseFormat: { text: { mimeType: 'APPLICATION_JSON', schema: q.schema } } },
-  }, q.signal)
+  }, { signal: q.signal, hedge: q.effort === 'low' ? 10_000 : 60_000, onSwitch: tell })
   if (r.promptFeedback?.blockReason) throw new Error('AIがこの内容の処理を断りました。')
   const fin = r.candidates?.[0]?.finishReason
   if (fin === 'MAX_TOKENS') throw new Error('出力が長くなりすぎました。範囲を狭めてお試しください。')

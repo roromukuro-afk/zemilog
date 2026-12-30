@@ -8,7 +8,7 @@ export interface GPart {
 }
 export interface GResponse { candidates?: { content?: { parts?: GPart[] }; finishReason?: string }[]; promptFeedback?: { blockReason?: string } }
 
-export async function generate(key: string, model: string, body: object, signal?: AbortSignal): Promise<GResponse> {
+export async function generate(key: string, model: string, body: object, signal?: AbortSignal, tries = 4): Promise<GResponse> {
   for (let attempt = 0; ; attempt++) {
     let res: Response
     try {
@@ -23,7 +23,7 @@ export async function generate(key: string, model: string, body: object, signal?
     if (res.ok) return res.json()
     const j = await res.json().catch(() => null)
     const msg: string = j?.error?.message ?? res.statusText
-    if ((res.status === 429 || res.status >= 500) && attempt < 4) {
+    if ((res.status === 429 || res.status >= 500) && attempt < tries) {
       const hint = /retry in ([\d.]+)s/i.exec(msg)
       await wait(Math.min(65000, hint ? Number(hint[1]) * 1000 + 500 : 3000 * 2 ** attempt), signal)
       continue
@@ -33,6 +33,40 @@ export async function generate(key: string, model: string, body: object, signal?
     if (res.status === 429) throw new ApiError('Gemini の利用上限に達しました。時間をおいてから再開してください。', 429)
     throw new ApiError(`Gemini のエラー: ${msg}`, res.status)
   }
+}
+const busy = new Map<string, number>(), free = (m: string) => (busy.get(m) ?? 0) < Date.now()
+/** 代わりに使うモデル。新しい順に2つと、混みにくい軽量版 */
+export function spares(model: string, list: string[]): string[] {
+  const n = list.filter((m) => /^gemini-[\d.]+-flash$/.test(m)).sort((a, b) => parseFloat(b.slice(7)) - parseFloat(a.slice(7)))
+  if (model === 'gemini-flash-latest') n.shift() // latest の実体なので、同じく混んでいる
+  return [...n.filter((m) => m !== model && free(m)).slice(0, 2), ...list.filter((m) => m === 'gemini-flash-lite-latest' && m !== model)]
+}
+/** 文章用。混雑や上限なら空いているモデルに切り替える。hedge ミリ秒たっても返事がなければ別のモデルにも頼み、先に返ったほうを使う */
+export async function generateText(key: string, model: string, body: object, o: { signal?: AbortSignal; hedge: number; limit?: number; onSwitch?: (m: string) => void }): Promise<GResponse> {
+  const alt = async () => spares(model, await listModels(key).catch(() => [])), order = free(model) ? [model] : await alt()
+  if (!order.length) order.push(model)
+  let more: Promise<unknown> | null = order.length > 1 ? Promise.resolve() : null, next = 0, done = false, last: unknown, timer: ReturnType<typeof setTimeout> | undefined
+  const live = new Map<string, AbortController>()
+  return new Promise<GResponse>((ok, ng) => {
+    const finish = (f: () => void) => { if (done) return; done = true; clearTimeout(timer); o.signal?.removeEventListener('abort', cancel); f(); live.forEach((c) => c.abort()) }
+    const cancel = () => finish(() => ng(new DOMException('中止しました', 'AbortError')))
+    const avoid = (m: string) => busy.set(m, Date.now() + 5 * 60_000)
+    const go = async () => {
+      if (next >= order.length) await (more ??= alt().then((x) => order.push(...x)))
+      if (done) return
+      if (next >= order.length) { if (!live.size) finish(() => ng(last instanceof ApiError && last.status === 429 ? last : new ApiError('Gemini が混み合っています。数分おいてからもう一度お試しください。', 503))); return }
+      const m = order[next++], c = new AbortController(), t = setTimeout(() => c.abort(), o.limit ?? 180_000); live.set(m, c)
+      clearTimeout(timer); timer = setTimeout(() => void go(), o.hedge)
+      generate(key, m, body, c.signal, 0).then((r) => finish(() => { live.delete(m); live.forEach((_, x) => avoid(x)); if (m !== model) o.onSwitch?.(m); ok(r) }), (e) => {
+        live.delete(m); if (done) return
+        const code = e instanceof ApiError ? e.status : 0
+        if (!(c.signal.aborted || code === 429 || code >= 500 || (code === 404 && m !== model))) return finish(() => ng(e))
+        avoid(m); last = e; void go()
+      }).finally(() => clearTimeout(t))
+    }
+    if (o.signal?.aborted) return cancel()
+    o.signal?.addEventListener('abort', cancel, { once: true }); void go()
+  })
 }
 const wait = (ms: number, signal?: AbortSignal) => new Promise<void>((ok, ng) => {
   const t = setTimeout(ok, ms)
