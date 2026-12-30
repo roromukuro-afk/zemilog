@@ -12,7 +12,7 @@ export const str = (description?: string): Schema => ({ type: 'string', ...(desc
 export const int = (description?: string): Schema => ({ type: 'integer', ...(description ? { description } : {}) })
 export const oneOf = (...e: string[]): Schema => ({ type: 'string', enum: e })
 
-export interface Ask { system: string; prompt: string; schema: Schema; signal?: AbortSignal; effort?: 'low' | 'medium' | 'high'; onText?: (chars: number) => void }
+export interface Ask { images?: { mime: 'image/jpeg' | 'image/png' | 'image/webp'; data: string }[]; system: string; prompt: string; schema: Schema; signal?: AbortSignal; effort?: 'low' | 'medium' | 'high'; onText?: (chars: number) => void }
 
 export async function askJson<T>(q: Ask): Promise<T> {
   const s = await getSettings()
@@ -29,7 +29,7 @@ async function askClaude<T>(s: Settings, q: Ask): Promise<T> {
       model: s.claudeModel, max_tokens: 64000, system: q.system,
       betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default',
       output_config: { effort: q.effort ?? 'medium', format: { type: 'json_schema', schema: q.schema } },
-      messages: [{ role: 'user', content: q.prompt }],
+      messages: [{ role: 'user', content: [...(q.images ?? []).map((i) => ({ type: 'image' as const, source: { type: 'base64' as const, media_type: i.mime, data: i.data } })), { type: 'text' as const, text: q.prompt }] }],
     }, { signal: q.signal })
     stream.on('text', (_d, all) => q.onText?.(all.length))
     const m = await stream.finalMessage()
@@ -50,7 +50,7 @@ async function askClaude<T>(s: Settings, q: Ask): Promise<T> {
 async function askGemini<T>(s: Settings, q: Ask): Promise<T> {
   const r = await generate(s.geminiKey, s.geminiModel, {
     systemInstruction: { parts: [{ text: q.system }] },
-    contents: [{ role: 'user', parts: [{ text: q.prompt }] }],
+    contents: [{ role: 'user', parts: [...(q.images ?? []).map((i) => ({ inlineData: { mimeType: i.mime, data: i.data } })), { text: q.prompt }] }],
     generationConfig: { responseFormat: { text: { mimeType: 'APPLICATION_JSON', schema: q.schema } } },
   }, q.signal)
   if (r.promptFeedback?.blockReason) throw new Error('AIがこの内容の処理を断りました。')

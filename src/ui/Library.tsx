@@ -1,16 +1,15 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import { BookOpen, ChevronLeft, Copy, ExternalLink, File as FileI, FileText, Globe, Image as ImageI, Link2, MoreHorizontal, Pencil, Plus, Share2, Trash2, Upload } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
-import type { PDFDocumentProxy } from 'pdfjs-dist'
-import { fileBlob } from '../db/bin'
-import { db, type FileRec, type Ref } from '../db/schema'
+import { BookOpen, ChevronLeft, Copy, ExternalLink, File as FileI, FileText, Globe, Image as ImageI, Link2, MoreHorizontal, Pencil, Plus, Search as SearchI, Share2, Trash2, Upload } from 'lucide-react'
+import { useMemo, useRef, useState } from 'react'
+import { db, type Ref } from '../db/schema'
 import { ancestors, emptyRef } from '../db/ops'
 import { trashRef } from '../db/trash'
 import { linkRef } from '../ai/analyze'
-import { cite, citeKey, findArxiv, findDoi, lookup, parseBibtex, shortCite, toBibtex } from '../lib/bib'
-import { docxHtml, isDocx, isImage, isPdf, openPdf, shareOrSave, storeFile } from '../lib/files'
+import { cite, citeKey, findArxiv, findDoi, lookup, parseBibtex, searchPapers, shortCite, toBibtex, type Meta } from '../lib/bib'
+import { isImage, isPdf, shareOrSave, storeFile } from '../lib/files'
 import { fmtDate, fmtSize, fmtTime } from '../lib/text'
-import { Act, back, confirmDlg, errText, Field, go, Sheet, toast, undoToast, useBlobUrl, useDraft } from './kit'
+import { Act, back, confirmDlg, errText, Field, go, Sheet, toast, undoToast, useDraft } from './kit'
+import { HighlightText } from './Files'
 import { PagePicker } from './PageView'
 
 const STATUS = { unread: '未読', reading: '読書中', read: '読了' } as const
@@ -33,7 +32,7 @@ export function Library() {
         {refs.length ? <><input className="in" type="search" aria-label="文献を絞り込む" placeholder="題名・著者・メモで絞り込む" value={q} onChange={(e) => setQ(e.target.value)} />
           <div className="hs" style={{ marginTop: 10, marginBottom: 6 }}>{(Object.keys(TYPES) as Ref['type'][]).map((t) => <button key={t} className="chip" aria-pressed={type === t} onClick={() => setType(type === t ? '' : t)}>{TYPES[t]}</button>)}{(Object.keys(STATUS) as Ref['status'][]).map((s) => <button key={s} className="chip" aria-pressed={status === s} onClick={() => setStatus(status === s ? '' : s)}>{STATUS[s]}</button>)}{tags.map((t) => <button key={t} className="chip" aria-pressed={tag === t} onClick={() => setTag(tag === t ? '' : t)}>#{t}</button>)}</div>
           {list.map((r) => <RefItem key={r.id} r={r} />)}{!list.length && <p className="empty">条件に合う文献がありません。</p>}</>
-          : <div className="empty"><p>論文はDOIを貼るだけで書誌情報が入ります。PDF・Word・画像を入れると本文も検索でき、録音の用語と結びつきます。</p><button className="btn pri" onClick={() => setAdding(true)}><Plus size={18} />文献・資料を追加</button></div>}
+          : <div className="empty"><p>論文は題名で探すか、DOIを貼ると書誌情報が入ります。PDF・Word・画像を入れると本文も検索でき、録音の用語と結びつきます。</p><button className="btn pri" onClick={() => setAdding(true)}><Plus size={18} />文献・資料を追加</button></div>}
       </main>
       {adding && <AddRef onClose={() => setAdding(false)} />}
       {menu && <Sheet title="文献の書き出し" onClose={() => setMenu(false)}><div><Act icon={<Share2 size={20} />} disabled={!list.length} onClick={() => { setMenu(false); void bib() }}>BibTeX で書き出す（{list.length}件）</Act><Act icon={<Copy size={20} />} disabled={!list.length} onClick={() => { setMenu(false); void navigator.clipboard.writeText(list.map(cite).join('\n')).then(() => toast('参考文献一覧をコピーしました')) }}>参考文献一覧をコピー</Act></div></Sheet>}
@@ -50,35 +49,40 @@ async function saveRef(p: Partial<Ref>, pageId?: string): Promise<{ id: string; 
   await db.refs.add(r); void linkRef(r.id)
   return { id: r.id, merged: false }
 }
+const isId = (s: string) => /@\w+\s*\{/.test(s) || !!findDoi(s) || !!findArxiv(s) || /^https?:/.test(s) || /^[\d-]{10,17}[\dXx]?$/.test(s)
 export function AddRef({ pageId, onClose }: { pageId?: string; onClose: () => void }) {
-  const [text, setText] = useState(''), [busy, setBusy] = useState(''), file = useRef<HTMLInputElement>(null)
-  const act = async (label: string, f: () => Promise<string | null>) => { setBusy(label); try { const id = await f(); if (id) go(`ref/${id}`); onClose() } catch (e) { toast(errText(e), undefined, 6000) } finally { setBusy('') } }
-  const fromText = () => act('書誌情報を調べています', async () => {
-    const s = text.trim()
-    if (/@\w+\s*\{/.test(s)) { const ms = parseBibtex(s); if (!ms.length) throw new Error('BibTeX を読み取れませんでした'); let id = ''; for (const m of ms) id = (await saveRef(m, pageId)).id; toast(`${ms.length}件を登録しました`); return ms.length === 1 ? id : null }
+  const [text, setText] = useState(''), [busy, setBusy] = useState(''), file = useRef<HTMLInputElement>(null), [found, setFound] = useState<Meta[] | null>(null), [added, setAdded] = useState<number[]>([])
+  const s = text.trim(), id = isId(s)
+  const act = async (label: string, f: () => Promise<string | null | false>) => { setBusy(label); try { const r = await f(); if (r === false) return; if (r) go(`ref/${r}`); onClose() } catch (e) { toast(errText(e), undefined, 6000) } finally { setBusy('') } }
+  const fromText = () => act(id ? '書誌情報を調べています' : '探しています', async () => {
+    if (!id) { setFound(await searchPapers(s)); setAdded([]); return false }
+    if (/@\w+\s*\{/.test(s)) { const ms = parseBibtex(s); if (!ms.length) throw new Error('BibTeX を読み取れませんでした'); let last = ''; for (const m of ms) last = (await saveRef(m, pageId)).id; toast(`${ms.length}件を登録しました`); return ms.length === 1 ? last : null }
     const m = await lookup(s)
     if (m && !m.title) toast('書誌情報を取得できなかったため、DOIだけ登録しました')
     const r = await saveRef(m ?? { title: s, type: 'article' }, pageId)
     if (r.merged) toast('登録済みの文献です')
     return r.id
   })
+  const pick = async (m: Meta, i: number) => { const r = await saveRef(m, pageId); setAdded((x) => [...x, i]); toast(r.merged ? '登録済みの文献です' : '登録しました', { label: '開く', run: () => { go(`ref/${r.id}`); onClose() } }) }
   const fromFiles = (fs: File[]) => fs.length && act('ファイルを読み込んでいます', async () => {
-    let id = ''
+    let last = ''
     for (const f of fs) {
-      if (/\.bib$/i.test(f.name)) { for (const m of parseBibtex(await f.text())) id = (await saveRef(m, pageId)).id; continue }
+      if (/\.bib$/i.test(f.name)) { for (const m of parseBibtex(await f.text())) last = (await saveRef(m, pageId)).id; continue }
       const x = await storeFile(f)
       if (x.warning) toast(x.warning, undefined, 6000)
       const doi = isPdf(f.type, f.name) ? findDoi(x.first) || (findArxiv(x.first) ? `arXiv:${findArxiv(x.first)}` : '') : ''
       const m = doi ? await lookup(doi).catch(() => null) : null
-      id = (await saveRef({ type: isPdf(f.type, f.name) && (m?.title || x.author) ? 'article' : 'file', title: x.title || f.name.replace(/\.[^.]+$/, ''), authors: x.author ? [x.author] : [], ...Object.fromEntries(Object.entries(m ?? {}).filter(([, v]) => v && (!Array.isArray(v) || v.length))), fileIds: [x.id] }, pageId)).id
+      last = (await saveRef({ type: isPdf(f.type, f.name) && (m?.title || x.author) ? 'article' : 'file', title: x.title || f.name.replace(/\.[^.]+$/, ''), authors: x.author ? [x.author] : [], ...Object.fromEntries(Object.entries(m ?? {}).filter(([, v]) => v && (!Array.isArray(v) || v.length))), fileIds: [x.id] }, pageId)).id
     }
-    return fs.length === 1 ? id : null
+    return fs.length === 1 ? last : null
   })
   return <Sheet title="文献・資料を追加" onClose={onClose}>
+    <form className="col" onSubmit={(e) => { e.preventDefault(); void fromText() }}><Field label="題名・著者・キーワードで探す（DOI・リンク・ISBN・BibTeXも可）"><textarea className="in" rows={2} style={{ minHeight: 64 }} placeholder="ナッジ 自己決定　／　10.1038/nature14539" value={text} onChange={(e) => { setText(e.target.value); setFound(null) }} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (s && !busy) void fromText() } }} /></Field>
+      <button className="btn pri" disabled={!!busy || !s}>{id ? <Link2 size={18} /> : <SearchI size={18} />}{busy || (id ? '登録する' : '探す')}</button></form>
+    {found && <div>{found.map((m, i) => <div className="item" key={i}><span className="grow"><span className="n">{m.title}</span><br /><span className="tiny">{[m.authors?.slice(0, 3).join('、') + ((m.authors?.length ?? 0) > 3 ? ' ほか' : ''), m.container || m.publisher, m.year].filter(Boolean).join('　')}</span></span><button className="btn sm" disabled={added.includes(i)} onClick={() => pick(m, i)}>{added.includes(i) ? '済み' : '登録'}</button></div>)}
+      {!found.length && <p className="sub">見つかりませんでした。</p>}<button className="act" onClick={() => act('登録しています', async () => (await saveRef({ title: s, type: 'article' }, pageId)).id)}><Plus size={18} />「{s.slice(0, 40)}」という題名で、手で登録する</button><p className="tiny">検索には CiNii Research と Crossref を使っています。</p></div>}
     <button className="btn full" disabled={!!busy} onClick={() => file.current?.click()}><Upload size={19} />PDF・Word・画像を選ぶ</button>
     <input ref={file} type="file" multiple hidden accept=".pdf,.docx,.doc,.txt,.md,.bib,image/*,application/pdf" onChange={(e) => { void fromFiles([...(e.target.files ?? [])]); e.target.value = '' }} />
-    <form className="col" onSubmit={(e) => { e.preventDefault(); void fromText() }}><Field label="DOI・arXiv・ISBN・リンク・BibTeX・題名"><textarea className="in" rows={3} placeholder="10.1038/nature14539 や https://… を貼り付け" value={text} onChange={(e) => setText(e.target.value)} /></Field>
-      <button className="btn pri" disabled={!!busy || !text.trim()}><Link2 size={18} />{busy || '登録する'}</button></form>
   </Sheet>
 }
 
@@ -88,6 +92,7 @@ export function RefView({ id }: { id: string }) {
   const files = useLiveQuery(async () => (await db.files.bulkGet(r?.fileIds ?? [])).filter((f) => !!f), [r?.fileIds.join()], [])
   const uses = useLiveQuery(async () => { const ms = await db.marks.where('refId').equals(id).toArray(); const recs = await db.recordings.bulkGet([...new Set(ms.map((m) => m.recordingId))]); return ms.map((m) => ({ m, rec: recs.find((x) => x?.id === m.recordingId) })).filter((x) => x.rec) }, [id], [])
   const terms = useLiveQuery(async () => { const ms = await db.mentions.where('targetId').equals(id).toArray(); return (await db.concepts.bulkGet(ms.map((m) => m.conceptId))).filter((c) => !!c) }, [id], [])
+  const lines = useLiveQuery(async () => (await db.highlights.where('fileId').anyOf(r?.fileIds ?? []).toArray()).sort((a, b) => a.page - b.page || a.rects[0][1] - b.rects[0][1]), [r?.fileIds.join()], [])
   const [edit, setEdit] = useState(false), [pick, setPick] = useState(false), add = useRef<HTMLInputElement>(null)
   const note = useDraft(r?.note ?? '', (note) => { void db.refs.update(id, { note, updatedAt: Date.now() }).then(() => linkRef(id)) })
   if (r === undefined) return <div className="app" />
@@ -103,6 +108,7 @@ export function RefView({ id }: { id: string }) {
         <section><div className="row"><h2 className="grow">ファイル</h2><button className="btn sm" onClick={() => add.current?.click()}><Plus size={16} />添付</button></div><input ref={add} type="file" hidden accept=".pdf,.docx,.doc,.txt,.md,image/*" onChange={async (e) => { const f = e.target.files?.[0]; e.target.value = ''; if (!f) return; const x = await storeFile(f); if (x.warning) toast(x.warning); await db.refs.update(id, { fileIds: [...r.fileIds, x.id], updatedAt: Date.now() }); void linkRef(id) }} />
           {files.map((f) => <a className="item" key={f.id} href={`#/file/${f.id}`}>{isImage(f.mime) ? <ImageI size={20} color="var(--sub)" /> : <FileText size={20} color="var(--sub)" />}<span className="grow n">{f.name}</span><span className="tiny num">{fmtSize(f.size)}</span></a>)}{!files.length && <p className="sub">まだファイルがありません。</p>}</section>
         <section><h2 style={{ marginBottom: 8 }}>読書メモ</h2><textarea className="in" rows={6} aria-label="読書メモ" placeholder="要点、疑問、ゼミで話したいこと" value={note.v} onChange={(e) => note.set(e.target.value)} onBlur={note.flush} /></section>
+        {!!lines.length && <section><h2>線を引いた箇所</h2>{lines.map((h) => <a className="act" style={{ color: 'inherit', textDecoration: 'none' }} key={h.id} href={`#/file/${h.fileId}?p=${h.page}&h=${h.id}`}><HighlightText h={h} /></a>)}</section>}
         {r.abstract && <section><h2>要旨</h2><p style={{ lineHeight: 1.8 }}>{r.abstract}</p></section>}
         <section><div className="row"><h2 className="grow">テーマ</h2><button className="btn sm" onClick={() => setPick(true)}><Plus size={16} />追加</button></div><div className="chips" style={{ marginTop: 8 }}>{r.pageIds.map((p) => { const path = ancestors(pages, p); return path.length ? <span className="chip" key={p}><a style={{ color: 'inherit', overflow: 'hidden', textOverflow: 'ellipsis' }} href={`#/p/${p}?tab=refs`}>{path.map((x) => x.title).join(' / ')}</a><button aria-label="このテーマから外す" onClick={() => db.refs.update(id, { pageIds: r.pageIds.filter((x) => x !== p) })}>×</button></span> : null })}</div></section>
         {!!uses.length && <section><h2>この文献を見ていた場面</h2>{uses.map(({ m, rec }) => <a className="item" key={m.id} href={`#/r/${rec!.id}?tab=marks`}><span className="num sub">{fmtTime(m.t)}</span><span className="grow n">{rec!.title}</span><span className="tiny num">{fmtDate(rec!.createdAt)}</span></a>)}</section>}
@@ -125,40 +131,4 @@ function EditRef({ r, onClose }: { r: Ref; onClose: () => void }) {
     {inp('doi', 'DOI')}{inp('url', 'リンク')}<button className="btn sm" disabled={busy || !(v.doi || v.url)} onClick={fetchMeta}>{busy ? '調べています' : 'DOIから書誌情報を取り直す'}</button>{inp('tags', 'タグ（カンマ区切り）')}{inp('citeKey', '引用キー（BibTeX）')}
     <Field label="要旨"><textarea className="in" rows={4} value={v.abstract} onChange={(e) => setV({ ...v, abstract: e.target.value })} /></Field><button className="btn pri" onClick={save}>保存</button>
   </Sheet>
-}
-
-export function FileView({ id }: { id: string }) {
-  const f = useLiveQuery(async () => (await db.files.get(id)) ?? null, [id])
-  if (f === undefined) return <div className="app" />
-  if (!f) return <div className="app"><p className="empty">ファイルが見つかりません。</p></div>
-  return <div className="app"><header className="top"><button className="ib" aria-label="戻る" onClick={() => back('refs')}><ChevronLeft size={24} /></button><h1 className="t" style={{ fontSize: 16 }}>{f.name}</h1><button className="ib" aria-label="共有・保存" onClick={() => fileBlob(f).then((b) => shareOrSave(b, f.name))}><Share2 size={20} /></button></header>
-    <main className="pad">{isPdf(f.mime, f.name) ? <PdfView f={f} /> : isImage(f.mime) ? <Img f={f} /> : isDocx(f.mime, f.name) ? <DocxView f={f} /> : f.text ? <pre style={{ whiteSpace: 'pre-wrap', font: 'inherit' }}>{f.text}</pre> : <p className="empty">この形式は表示できません。右上のボタンから別のアプリで開けます。</p>}</main></div>
-}
-const Img = ({ f }: { f: FileRec }) => { const u = useBlobUrl(useLiveQuery(() => fileBlob(f), [f.id])); return u ? <img className="photo" src={u} alt={f.name} /> : null }
-function DocxView({ f }: { f: FileRec }) { const [h, setH] = useState<string | null>(null); useEffect(() => { fileBlob(f).then(docxHtml).then(setH, () => setH('<p>このファイルは表示できませんでした。</p>')) }, [f.id]); return h === null ? <p className="empty">読み込んでいます</p> : <div className="md" dangerouslySetInnerHTML={{ __html: h }} /> }
-function PdfView({ f }: { f: FileRec }) {
-  const [doc, setDoc] = useState<PDFDocumentProxy | null>(null), [err, setErr] = useState('')
-  useEffect(() => { let d: PDFDocumentProxy | null = null, gone = false; fileBlob(f).then(openPdf).then((x) => { d = x; if (gone) void x.loadingTask.destroy(); else setDoc(x) }, (e) => setErr((e as Error).name === 'PasswordException' ? 'パスワード付きのPDFは表示できません。' : 'このPDFを開けませんでした。')); return () => { gone = true; void d?.loadingTask.destroy() } }, [f.id])
-  if (err) return <p className="empty">{err}</p>
-  return doc ? <>{Array.from({ length: doc.numPages }, (_, i) => <PdfPage key={i} doc={doc} n={i + 1} />)}</> : <p className="empty">読み込んでいます</p>
-}
-/** 見えているページだけを描き、離れたら解放する */
-function PdfPage({ doc, n }: { doc: PDFDocumentProxy; n: number }) {
-  const ref = useRef<HTMLCanvasElement>(null), [ratio, setRatio] = useState(1.414)
-  useEffect(() => {
-    const c = ref.current!
-    let task: { cancel(): void } | null = null
-    const io = new IntersectionObserver(async ([e]) => {
-      if (!e.isIntersecting) { task?.cancel(); task = null; c.width = c.height = 0; return }
-      const page = await doc.getPage(n), v1 = page.getViewport({ scale: 1 })
-      setRatio(v1.height / v1.width)
-      const scale = Math.min(3, (c.clientWidth / v1.width) * Math.max(2, devicePixelRatio || 1)), v = page.getViewport({ scale })
-      c.width = v.width; c.height = v.height
-      const t = page.render({ canvas: c, viewport: v }); task = t
-      t.promise.catch(() => {})
-    }, { rootMargin: '600px' })
-    io.observe(c)
-    return () => { io.disconnect(); task?.cancel() }
-  }, [doc, n])
-  return <canvas ref={ref} className="pdfp" style={{ aspectRatio: `1 / ${ratio}` }} aria-label={`${n}ページ`} />
 }

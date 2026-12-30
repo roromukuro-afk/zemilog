@@ -11,7 +11,7 @@ const hasJa = (s: string) => /[\u3040-\u9fff]/.test(s)
 export const personName = (family = '', given = '') => (hasJa(family + given) ? `${family} ${given}`.trim() : [family, given].filter(Boolean).join(', '))
 
 interface Csl {
-  type?: string; title?: string | string[]; author?: { family?: string; given?: string; name?: string; literal?: string }[]; editor?: Csl['author']
+  type?: string; title?: string | string[]; 'original-title'?: string | string[]; author?: { family?: string; given?: string; name?: string; literal?: string }[]; editor?: Csl['author']
   issued?: { 'date-parts'?: (number | string)[][] }; published?: Csl['issued']; 'container-title'?: string | string[]
   volume?: string; issue?: string; page?: string; publisher?: string; DOI?: string; URL?: string; abstract?: string
 }
@@ -20,7 +20,8 @@ export function fromCsl(m: Csl): Meta {
   const people = (m.author?.length ? m.author : m.editor) ?? []
   return {
     type: /book|monograph/.test(m.type ?? '') && !/chapter/.test(m.type ?? '') ? 'book' : 'article',
-    title: one(m.title), authors: people.map((a) => a.literal ?? a.name ?? personName(a.family, a.given)).filter(Boolean),
+    // 日本の学会誌は、英語の題名と日本語の原題を別々に登録していることが多い
+    title: hasJa(one(m['original-title'])) ? one(m['original-title']) : one(m.title), authors: people.map((a) => a.literal ?? a.name ?? personName(a.family, a.given)).filter(Boolean),
     year: String((m.issued ?? m.published)?.['date-parts']?.[0]?.[0] ?? ''), container: one(m['container-title']),
     volume: m.volume ?? '', issue: m.issue ?? '', pages: m.page ?? '', publisher: m.publisher ?? '',
     doi: m.DOI ?? '', url: m.DOI ? `https://doi.org/${m.DOI}` : m.URL ?? '', abstract: strip(m.abstract),
@@ -30,6 +31,38 @@ async function getJson(url: string, headers?: HeadersInit) {
   const r = await fetch(url, { headers, signal: AbortSignal.timeout(15000) })
   if (!r.ok) throw new Error(String(r.status))
   return r.json()
+}
+// ---------- CiNii Research（国立情報学研究所） ----------
+type OneOrMany<T> = T | T[] | undefined
+interface CiniiItem {
+  title?: string; link?: { '@id'?: string }; 'dc:creator'?: OneOrMany<string>; 'dc:publisher'?: OneOrMany<string>; 'dc:type'?: string
+  'prism:publicationName'?: OneOrMany<string>; 'prism:volume'?: string; 'prism:number'?: string; 'prism:startingPage'?: string; 'prism:endingPage'?: string; 'prism:publicationDate'?: string
+  'dc:identifier'?: OneOrMany<{ '@type'?: string; '@value'?: string }>; description?: string
+}
+const many = <T>(v: OneOrMany<T>): T[] => (v === undefined ? [] : Array.isArray(v) ? v : [v])
+/** 「星槎道都大学研究紀要 = The bulletin of … / … 編」から和名だけを残す */
+const journal = (s = '') => { const x = strip(s); return hasJa(x) ? x.split(/\s+[=/]\s+/)[0] : x }
+export function fromCinii(x: CiniiItem): Meta {
+  const doi = many(x['dc:identifier']).find((i) => /DOI/i.test(i['@type'] ?? ''))?.['@value'] ?? '', book = /book/i.test(x['dc:type'] ?? '')
+  const a = x['prism:startingPage'] ?? '', b = x['prism:endingPage'] ?? ''
+  return {
+    type: book ? 'book' : 'article', title: strip(x.title), authors: many(x['dc:creator']).map((s) => (hasJa(s) ? strip(s).replace(/,\s*/, ' ') : strip(s))).filter(Boolean), year: /\d{4}/.exec(x['prism:publicationDate'] ?? '')?.[0] ?? '',
+    container: journal(many(x['prism:publicationName'])[0]), volume: x['prism:volume'] ?? '', issue: x['prism:number'] ?? '', pages: a && b && a !== b ? `${a}-${b}` : a, publisher: strip(many(x['dc:publisher'])[0]).replace(/^[^:]{1,8}\s*:\s*/, ''),
+    doi, url: doi ? `https://doi.org/${doi}` : x.link?.['@id'] ?? '', abstract: strip(x.description),
+  }
+}
+const cinii = async (query: string) => (((await getJson(`https://cir.nii.ac.jp/opensearch/${query}&format=json`)).items ?? []) as CiniiItem[]).map(fromCinii).filter((m) => m.title)
+
+/** 題名・著者名・キーワードで探す。和文は CiNii、欧文は Crossref を主に使い、同じ文献はまとめる */
+export async function searchPapers(q: string): Promise<Meta[]> {
+  const e = encodeURIComponent(q.trim()), ja = hasJa(q)
+  const src = await Promise.allSettled([
+    cinii(`articles?q=${e}&count=12`), ...(ja ? [cinii(`books?q=${e}&count=6`)] : []),
+    getJson(`https://api.crossref.org/works?query.bibliographic=${e}&rows=${ja ? 4 : 12}`).then((r) => (r.message.items as Csl[]).map(fromCsl).filter((m) => m.title)),
+  ])
+  if (src.every((s) => s.status === 'rejected')) throw new Error('文献データベースに接続できませんでした。通信状況を確認してください。')
+  const got = src.map((s) => (s.status === 'fulfilled' ? s.value : [])), order = ja ? got : [...got].reverse(), seen = new Set<string>(), key = (m: Meta) => (m.title ?? '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '').slice(0, 60)
+  return order.flat().filter((m) => { const k = [m.doi?.toLowerCase(), key(m) + m.year].filter((x): x is string => !!x); if (k.some((x) => seen.has(x))) return false; k.forEach((x) => seen.add(x)); return true }).slice(0, 20)
 }
 /** 入力（DOI・arXiv・ISBN・URL）から書誌情報を探す。見つからなければ null */
 export async function lookup(input: string): Promise<Meta | null> {
@@ -48,7 +81,11 @@ export async function lookup(input: string): Promise<Meta | null> {
       async () => fromCsl(await getJson(`https://doi.org/${doi}`, { accept: 'application/vnd.citationstyles.csl+json' })),
     ]
     if (ax) [tries[0], tries[1]] = [tries[1], tries[0]]
-    for (const t of tries) { try { const m = await t(); if (m.title) return m } catch { /* 次の提供元へ */ } }
+    // 日本の論文は、著者名と誌名が日本語で入っている CiNii を優先し、要旨などを他で補う
+    const ja = ax ? null : cinii(`articles?doi=${encodeURIComponent(doi)}`).then((r) => r[0] ?? null).catch(() => null)
+    for (const t of tries) { try { const m = await t(); if (m.title) { const c = await ja; return c && hasJa(c.title ?? '') ? { ...m, ...Object.fromEntries(Object.entries(c).filter(([, v]) => v && (!Array.isArray(v) || v.length))), abstract: c.abstract || m.abstract } : m } } catch { /* 次の提供元へ */ } }
+    const c = await ja
+    if (c) return c
     return { doi, url: `https://doi.org/${doi}`, type: 'article' }
   }
   if (!/^https?:/.test(input)) {
@@ -118,16 +155,16 @@ export function toBibtex(refs: Ref[]) {
 /** 参考文献の一覧に載せる表記（和文は「著者（年）「題」『誌』」、欧文は APA に準拠） */
 export function cite(r: Ref): string {
   const ja = hasJa(r.title)
-  const vol = r.volume ? `${r.volume}${r.issue ? `(${r.issue})` : ''}` : ''
+  const vol = r.volume ? `${r.volume}${r.issue ? `(${r.issue})` : ''}` : r.issue ? (ja ? `${r.issue}号` : `(${r.issue})`) : '', [p0, p1] = r.pages.split(/[-–]/), pages = p1 && p1 !== p0 ? r.pages : p0
   const link = r.doi ? `https://doi.org/${r.doi}` : r.url
   if (ja) {
     const t = r.type === 'book' ? `『${r.title}』` : `「${r.title}」`
-    return [`${r.authors.join('・') || '著者不明'}（${r.year || 'n.d.'}）${t}${r.container ? `『${r.container}』` : ''}${vol}`, r.pages && `pp. ${r.pages}`, r.publisher && r.type === 'book' && r.publisher, link].filter(Boolean).join('、') + '。'
+    return [`${r.authors.join('・') || '著者不明'}（${r.year || 'n.d.'}）${t}${r.container ? `『${r.container}』` : ''}${vol}`, pages && `${pages.includes('-') || pages.includes('–') ? 'pp' : 'p'}. ${pages}`, r.publisher && r.type === 'book' && r.publisher, link].filter(Boolean).join('、') + '。'
   }
   const initials = (n: string) => { const [f, g] = n.split(/,\s*/); return g ? `${f}, ${g.split(/[\s.]+/).filter(Boolean).map((x) => x[0] + '.').join(' ')}` : n }
   const a = r.authors.map(initials)
   const who = a.length > 20 ? `${a.slice(0, 19).join(', ')}, … ${a.at(-1)}` : a.length > 1 ? `${a.slice(0, -1).join(', ')}, & ${a.at(-1)}` : a[0] ?? ''
-  return [`${who}${who && !who.endsWith('.') ? '.' : ''} (${r.year || 'n.d.'}). ${r.title}.`.trim(), r.container && `${r.container}${vol ? `, ${vol}` : ''}${r.pages ? `, ${r.pages}` : ''}.`, r.type === 'book' && r.publisher && `${r.publisher}.`, link].filter(Boolean).join(' ')
+  return [`${who}${who && !who.endsWith('.') ? '.' : ''} (${r.year || 'n.d.'}). ${r.title}.`.trim(), r.container && `${r.container}${vol ? `, ${vol}` : ''}${pages ? `, ${pages}` : ''}.`, r.type === 'book' && r.publisher && `${r.publisher}.`, link].filter(Boolean).join(' ')
 }
 export const shortCite = (r: Ref) => {
   const f = r.authors.map((a) => a.split(/[,\s]/)[0])

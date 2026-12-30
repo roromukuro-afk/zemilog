@@ -7,15 +7,15 @@ import { db, uid, type Id, type Ref } from './schema'
 import { subtree } from './ops'
 
 export const KEEP_DAYS = 30
-type TableName = 'pages' | 'recordings' | 'parts' | 'utterances' | 'marks' | 'nodes' | 'segments' | 'mentions' | 'files' | 'refs' | 'docs' | 'concepts' | 'edges'
+type TableName = 'pages' | 'recordings' | 'parts' | 'utterances' | 'marks' | 'nodes' | 'segments' | 'mentions' | 'files' | 'refs' | 'docs' | 'concepts' | 'edges' | 'highlights'
 type Row = { id: string }
 export interface TrashItem {
-  id: Id; kind: '録音' | 'テーマ' | '文献' | '資料' | '用語' | '論点' | 'メモ'; title: string; at: number
+  id: Id; kind: '録音' | 'テーマ' | '文献' | '資料' | '用語' | '論点' | 'メモ' | '線'; title: string; at: number
   rows: Partial<Record<TableName, Row[]>>
   /** 消したときに外したつながり（元の値）。戻すときに付け直す */
   links: { table: TableName | 'rules' | 'terms'; id: Id; field: string; value: unknown }[]
 }
-const TABLES = () => [db.trash, db.pages, db.recordings, db.parts, db.utterances, db.marks, db.nodes, db.segments, db.mentions, db.files, db.refs, db.docs, db.concepts, db.edges, db.rules, db.terms, db.chunks, db.bin]
+const TABLES = () => [db.trash, db.pages, db.recordings, db.parts, db.utterances, db.marks, db.nodes, db.segments, db.mentions, db.files, db.refs, db.docs, db.concepts, db.edges, db.highlights, db.rules, db.terms, db.chunks, db.bin]
 
 async function move(kind: TrashItem['kind'], title: string, rows: TrashItem['rows'], links: TrashItem['links'] = []): Promise<Id> {
   const item: TrashItem = { id: uid(), kind, title: title || '（題名なし）', at: Date.now(), rows, links }
@@ -54,7 +54,7 @@ export async function trashRef(id: Id): Promise<Id> {
   return db.transaction('rw', TABLES(), async () => {
     const links: TrashItem['links'] = []
     for (const m of await db.marks.where('refId').equals(id).toArray()) { links.push({ table: 'marks', id: m.id, field: 'refId', value: id }); await db.marks.where('id').equals(m.id).modify((x) => { delete x.refId }) }
-    return move('文献', r.title, { refs: [r], files: (await db.files.bulkGet(r.fileIds)).filter((f) => !!f), mentions: await db.mentions.where('targetId').equals(id).toArray() }, links)
+    return move('文献', r.title, { refs: [r], highlights: await db.highlights.where('fileId').anyOf(r.fileIds).toArray(), files: (await db.files.bulkGet(r.fileIds)).filter((f) => !!f), mentions: await db.mentions.where('targetId').equals(id).toArray() }, links)
   })
 }
 export const trashDoc = (id: Id) => db.transaction('rw', TABLES(), async () => { const d = (await db.docs.get(id))!; return move('資料', d.title, { docs: [d] }) })
@@ -65,6 +65,7 @@ export const trashNode = (id: Id) => db.transaction('rw', TABLES(), async () => 
   for (const c of await db.nodes.where('parentId').equals(id).toArray()) { links.push({ table: 'nodes', id: c.id, field: 'parentId', value: id }); await db.nodes.update(c.id, { parentId: n.parentId }) }
   return move('論点', n.text, { nodes: [n] }, links)
 })
+export const trashHighlight = (id: Id) => db.transaction('rw', TABLES(), async () => { const h = (await db.highlights.get(id))!; return move('線', h.text, { highlights: [h] }) })
 export const trashConcept = (id: Id) => db.transaction('rw', TABLES(), async () => {
   const c = (await db.concepts.get(id))!
   return move('用語', c.label, { concepts: [c], edges: await db.edges.filter((e) => e.from === id || e.to === id).toArray(), mentions: await db.mentions.where('conceptId').equals(id).toArray() })

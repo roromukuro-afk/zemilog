@@ -33,3 +33,15 @@ it('Crossref の応答を読み、失敗時は次の提供元へ回す', async (
   expect(await lookup('https://example.com/a/some-article.html')).toMatchObject({ type: 'web', title: 'some article' })
   vi.unstubAllGlobals()
 })
+
+it('CiNii の書誌情報を読む（和名の誌名・カンマ入りの和名・号だけの雑誌）', async () => {
+  const { fromCinii } = await import('../../src/lib/bib')
+  const m = fromCinii({ title: '「権利の本性」からナッジへ', 'dc:creator': '大屋, 雄裕', 'dc:type': 'Article', 'prism:publicationName': 'NBL', 'prism:number': '1100', 'prism:startingPage': '12', 'prism:endingPage': '15', 'prism:publicationDate': '2017-06-15', 'dc:identifier': [{ '@type': 'cir:DOI', '@value': '10.1/x' }] })
+  expect(cite(emptyRef(m))).toBe('大屋 雄裕（2017）「「権利の本性」からナッジへ」『NBL』1100号、pp. 12-15、https://doi.org/10.1/x。')
+})
+it('日本の学会誌は、CiNii の日本語の著者名を優先し、だめなら Crossref の原題を使う', async () => {
+  const cr = { message: { title: ['Mental sweating'], 'original-title': ['把握動作直前の精神性発汗'], author: [{ family: 'Yamamoto', given: 'Naohiro' }], abstract: 'abs', DOI: '10.4992/a.1' } }
+  const on = (cinii: boolean) => vi.stubGlobal('fetch', vi.fn(async (u: string) => (String(u).includes('crossref') ? new Response(JSON.stringify(cr)) : cinii && String(u).includes('nii') ? new Response(JSON.stringify({ items: [{ title: '把握動作直前の精神性発汗', 'dc:creator': ['山本 直宏'], 'prism:publicationName': '心理学研究' }] })) : new Response('', { status: 500 }))))
+  on(true); expect(await lookup('10.4992/a.1')).toMatchObject({ title: '把握動作直前の精神性発汗', authors: ['山本 直宏'], container: '心理学研究', abstract: 'abs' })
+  on(false); expect(await lookup('10.4992/a.1')).toMatchObject({ title: '把握動作直前の精神性発汗', authors: ['Yamamoto, Naohiro'] }); vi.unstubAllGlobals()
+})

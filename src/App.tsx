@@ -6,7 +6,8 @@ import { Home, Unfiled } from './ui/Home'
 import { PageView } from './ui/PageView'
 import { Clock, RecordScreen, useRec } from './ui/RecordScreen'
 import { RecordingView } from './ui/RecordingView'
-import { FileView, Library, RefView } from './ui/Library'
+import { FileView } from './ui/Files'
+import { Library, RefView } from './ui/Library'
 import { DocView } from './ui/DocView'
 import { Search } from './ui/Search'
 import { Members, Rules, Settings, Terms } from './ui/Settings'
@@ -24,7 +25,7 @@ export function App() {
   const { parts: [a = '', b = '', c], query } = useRoute(), rec = useRec(), st = useSettings()
   useEffect(() => { if (st.theme === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = st.theme }, [st.theme])
   useEffect(() => { if (!query.has('u')) scrollTo(0, 0) }, [a, b, c])
-  const screen = a === 'p' ? <PageView key={b} id={b} query={query} /> : a === 'r' ? <RecordingView key={b} id={b} query={query} /> : a === 'rec' ? <RecordScreen query={query} /> : a === 'refs' ? <Library /> : a === 'ref' ? <RefView key={b} id={b} /> : a === 'file' ? <FileView key={b} id={b} /> : a === 'd' ? <DocView key={b} id={b} /> : a === 'graph' ? <Graph key={query.get('c') ?? ''} query={query} /> : a === 'search' ? <Search /> : a === 'settings' ? (b === 'rules' ? <Rules /> : b === 'terms' ? <Terms /> : b === 'members' ? <Members /> : b === 'trash' ? <Trash /> : <Settings />) : a === 'unfiled' ? <Unfiled /> : a === 'marks' ? <AllMarks /> : <Home />
+  const screen = a === 'p' ? <PageView key={b} id={b} query={query} /> : a === 'r' ? <RecordingView key={b} id={b} query={query} /> : a === 'rec' ? <RecordScreen query={query} /> : a === 'refs' ? <Library /> : a === 'ref' ? <RefView key={b} id={b} /> : a === 'file' ? <FileView key={b} id={b} query={query} /> : a === 'd' ? <DocView key={b} id={b} /> : a === 'graph' ? <Graph key={query.get('c') ?? ''} query={query} /> : a === 'search' ? <Search /> : a === 'settings' ? (b === 'rules' ? <Rules /> : b === 'terms' ? <Terms /> : b === 'members' ? <Members /> : b === 'trash' ? <Trash /> : <Settings />) : a === 'unfiled' ? <Unfiled /> : a === 'marks' ? <AllMarks /> : <Home />
   const live = rec.state !== 'idle', cur = (x: string[]) => (x.includes(a) ? ('page' as const) : undefined)
   return <>
     <Guard at={location.hash}><Suspense fallback={<div className="app" />}>{screen}</Suspense></Guard>

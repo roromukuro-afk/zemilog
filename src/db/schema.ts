@@ -44,6 +44,8 @@ export interface Ref {
   tags: string[]; status: 'unread' | 'reading' | 'read'; note: string; citeKey: string; fileIds: Id[]; createdAt: number; updatedAt: number
 }
 export interface FileRec { id: Id; name: string; mime: string; size: number; text: string; createdAt: number; /** 以前の版で保存したものだけが持つ */ blob?: Blob }
+/** PDF に引いた線。位置はページの幅・高さに対する割合で持ち、表示倍率に左右されない */
+export interface Highlight { id: Id; fileId: Id; page: number; rects: [number, number, number, number][]; text: string; color: number; note: string; createdAt: number }
 export type NodeType = 'issue' | 'claim' | 'evidence' | 'counter' | 'question' | 'answer' | 'decision' | 'open' | 'todo'
 /** 議論の構造（論点の木） */
 export interface DNode {
@@ -85,6 +87,7 @@ export class ZemiDB extends Dexie {
   docs!: EntityTable<Doc, 'id'>
   settings!: EntityTable<Setting, 'key'>
   segments!: EntityTable<Segment, 'id'>
+  highlights!: EntityTable<Highlight, 'id'>
   trash!: EntityTable<import('./trash').TrashItem, 'id'>
   bin!: Table<{ id: Id; seq: number; data: ArrayBuffer }, [string, number]>
   constructor(name = 'zemilog') {
@@ -111,6 +114,7 @@ export class ZemiDB extends Dexie {
     })
     this.version(2).stores({ bin: '[id+seq], id' })
     this.version(3).stores({ trash: 'id, at' })
+    this.version(4).stores({ highlights: 'id, fileId' })
   }
 }
 export const db = new ZemiDB()

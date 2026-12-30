@@ -130,7 +130,16 @@ body:has(.play) .toasts { bottom: calc(var(--tab) + var(--safe-b) + 128px) }
 /* つながり */
 .graph { position: fixed; inset: calc(52px + var(--safe-t)) 0 calc(var(--tab) + var(--safe-b)); touch-action: none; background: var(--bg) } .graph canvas { width: 100%; height: 100%; display: block } .ghud { position: absolute; inset: 0 0 auto; padding: 4px 16px } .gzoom { position: absolute; right: 12px; bottom: 14px; display: grid; background: var(--raise); border: 1px solid var(--line); border-radius: 24px }
 
-.pdfp { display: block; width: 100%; background: #fff; margin-bottom: 10px; border: 1px solid var(--line) }
+.pdfp { position: relative; width: 100%; background: #fff; margin-bottom: 10px; outline: 1px solid var(--line); overflow: clip; scroll-margin-top: 60px; color-scheme: only light } .pdfp canvas { display: block; width: 100%; height: 100% }
+.hls { position: absolute; inset: 0; mix-blend-mode: multiply; pointer-events: none } .hls i { position: absolute; border-radius: 2px } .hls .cur { outline: 2px solid #15181c } .hls .memo::after { content: ""; position: absolute; left: -7px; top: -2px; width: 6px; height: 6px; border-radius: 50%; background: #15181c }
+.i0 { --hl: #ffe45c } .i1 { --hl: #ffb3cf } .i2 { --hl: #a9d4ff } .i3 { --hl: #b4ebb0 } .hls i, .ink { background: var(--hl) } mark.hl { background: var(--hl); color: #15181c; padding: 1px 3px; border-radius: 2px; box-decoration-break: clone; -webkit-box-decoration-break: clone }
+.ink { width: 40px; height: 40px; border-radius: 50%; border: 1.5px solid rgb(0 0 0 / .2); flex: none } .ink[aria-pressed=true] { outline: 3px solid var(--ink); outline-offset: 2px }
+.inkbar { position: fixed; z-index: 40; inset: auto 0 calc(var(--tab) + var(--safe-b) + 24px); margin: auto; width: fit-content; display: flex; gap: 12px; align-items: center; padding: 10px 14px; background: var(--raise); border: 1px solid var(--line); border-radius: 30px; box-shadow: 0 4px 18px rgb(0 0 0 / .22) }
+/* 文字の層（pdf.js の表示用CSSから必要な分だけ） */
+.textLayer { position: absolute; inset: 0; width: 100% !important; height: 100% !important; overflow: clip; line-height: 1; text-align: initial; -webkit-text-size-adjust: none; text-size-adjust: none; transform-origin: 0 0; --min-font-size: 1; --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size)); --min-font-size-inv: calc(1 / var(--min-font-size)) }
+.textLayer :is(span, br) { color: transparent; position: absolute; white-space: pre; cursor: text; transform-origin: 0% 0%; -webkit-user-select: text; user-select: text }
+.textLayer > :not(.markedContent), .textLayer .markedContent span:not(.markedContent) { z-index: 1; --font-height: 0; font-size: calc(var(--text-scale-factor) * var(--font-height)); --scale-x: 1; --rotate: 0deg; transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv)) }
+.textLayer .markedContent { display: contents } .textLayer ::selection { background: rgb(31 95 191 / .3) }
 .photo { max-width: 100%; border-radius: 8px }
 .print { display: none }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important } }

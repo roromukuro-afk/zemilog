@@ -9,7 +9,7 @@ import { DEVICE_KEYS, SECRET_KEYS } from './settings'
 
 const LOG = 'backupLog'
 const SKIP = [...SECRET_KEYS, ...DEVICE_KEYS, LOG]
-const TABLES = ['pages', 'recordings', 'utterances', 'marks', 'refs', 'nodes', 'concepts', 'edges', 'mentions', 'rules', 'terms', 'members', 'docs', 'settings'] as const
+const TABLES = ['pages', 'recordings', 'utterances', 'marks', 'refs', 'nodes', 'concepts', 'edges', 'mentions', 'rules', 'terms', 'members', 'docs', 'highlights', 'settings'] as const
 /** 書き換えの新旧を比べられる表。読み込むとき、手元のほうが新しければ残す */
 const DATED = ['pages', 'refs', 'docs']
 const FORMAT = 'zemilog-backup'
