@@ -14,6 +14,12 @@ export interface Settings {
   learnVoices: boolean
   theme: 'auto' | 'light' | 'dark'
   consentNote: boolean
+  /** open=画面をつけたまま録る / off=画面を消して録る */
+  recMode: 'open' | 'off'
+  /** 画面を消したときに録れるかの実測結果（秒数つき） */
+  bgTest: { ok: boolean; sec: number; at: number } | null
+  autoDim: boolean
+  notifyStop: boolean
 }
 export const DEFAULTS: Settings = {
   engine: 'local', autoTranscribe: true, llm: 'none',
@@ -21,9 +27,12 @@ export const DEFAULTS: Settings = {
   geminiAsrModel: 'gemini-transcribe-1', geminiModel: 'gemini-flash-latest', claudeModel: 'claude-opus-5-6',
   micMode: 'room', bitrate: 48000, modelBase: 'https://huggingface.co',
   hideFillers: false, learnVoices: true, theme: 'auto', consentNote: true,
+  recMode: 'open', bgTest: null, autoDim: true, notifyStop: false,
 }
 /** 書き出しに含めない項目（APIキー） */
 export const SECRET_KEYS = ['geminiKey', 'claudeKey']
+/** 端末ごとの値。別の端末へは持ち込まない */
+export const DEVICE_KEYS = ['recMode', 'bgTest', 'notifyStop']
 
 const merge = (rows: { key: string; value: unknown }[]): Settings =>
   ({ ...DEFAULTS, ...Object.fromEntries(rows.filter((r) => r.key in DEFAULTS).map((r) => [r.key, r.value])) }) as Settings

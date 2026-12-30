@@ -12,21 +12,21 @@ import { makeSeekable } from '../lib/media'
 const TIMESLICE = 4000
 export const PART_SEC = 600
 const LOCK = 'zemilog-recording'
+export const isIOS = typeof navigator !== 'undefined' && (/iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1))
 
 export type RecState = 'idle' | 'starting' | 'recording' | 'paused' | 'stopping'
 export interface RecSnapshot {
-  state: RecState; id: Id | null; interrupted: string | null; silent: boolean; gaps: Gap[]; bytes: number; wake: boolean; lastGap: Gap | null; error: string | null
+  state: RecState; id: Id | null; interrupted: string | null; silent: boolean; gaps: Gap[]; bytes: number; wake: boolean; keepOpen: boolean; battery: { level: number; charging: boolean } | null; lastGap: Gap | null; error: string | null
 }
 interface Live { part: Part; mr: MediaRecorder; seq: number; writes: Promise<unknown>; done: Promise<void>; startedAt: number }
 
 export const pickMime = () => {
-  const ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
-  const list = ios ? ['audio/mp4', 'audio/webm;codecs=opus'] : ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus']
+  const list = isIOS ? ['audio/mp4', 'audio/webm;codecs=opus'] : ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus']
   return list.find((m) => MediaRecorder.isTypeSupported(m)) ?? ''
 }
 
 class Recorder {
-  private snap: RecSnapshot = { state: 'idle', id: null, interrupted: null, silent: false, gaps: [], bytes: 0, wake: false, lastGap: null, error: null }
+  private snap: RecSnapshot = { state: 'idle', id: null, interrupted: null, silent: false, gaps: [], bytes: 0, wake: false, keepOpen: true, battery: null, lastGap: null, error: null }
   private subs = new Set<() => void>()
   private stream: MediaStream | null = null
   private live: Live | null = null
@@ -39,11 +39,14 @@ class Recorder {
   private gapStart: { at: number; reason: string } | null = null
   private lastData = 0
   private quietSince = 0
+  private ctxTime = 0
   private wakeLock: WakeLockSentinel | null = null
   private release: (() => void) | null = null
   private timer: ReturnType<typeof setInterval> | undefined
   private opts = { bitrate: 48000, near: false }
   private busy = false
+  private notify = false
+  private batteryOff: (() => void) | null = null
 
   subscribe = (f: () => void) => { this.subs.add(f); return () => { this.subs.delete(f) } }
   getSnapshot = () => this.snap
@@ -67,6 +70,8 @@ class Recorder {
       if (!navigator.mediaDevices?.getUserMedia) throw new Error('このブラウザーでは録音できません。https で開いているか確認してください。')
       const st = await getSettings()
       this.opts = { bitrate: st.bitrate, near: st.micMode === 'near' }
+      this.notify = st.notifyStop
+      this.set({ keepOpen: isIOS || st.recMode === 'open' })
       navigator.storage?.persist?.().catch(() => {})
       await this.openMic()
       const rec = newRecording({ ...o, status: 'recording', source: 'mic' })
@@ -79,8 +84,9 @@ class Recorder {
       document.addEventListener('visibilitychange', this.onVisible)
       addEventListener('pageshow', this.onVisible)
       addEventListener('beforeunload', this.onUnload)
-      this.timer = setInterval(this.tick, 1000)
+      this.timer = setInterval(this.tick, 340)
       this.mediaSession(o.title)
+      void this.watchBattery()
       return rec.id
     } catch (e) {
       this.cleanup()
@@ -199,6 +205,7 @@ class Recorder {
     if (this.gapStart || this.snap.state !== 'recording') return
     this.gapStart = { at: this.elapsed(), reason }
     this.set({ interrupted: reason })
+    if (document.visibilityState === 'hidden') void this.tell()
   }
   private endGap() {
     const g = this.gapStart
@@ -222,22 +229,30 @@ class Recorder {
     } finally { this.busy = false }
   }
   private onVisible = () => {
-    if (document.visibilityState !== 'visible') return
+    if (document.visibilityState !== 'visible') {
+      // iOS は画面を離れるとマイクを止める。JavaScript が動いているうちに知らせる
+      if (isIOS && this.snap.state === 'recording') void this.tell()
+      return
+    }
+    void this.untell()
     void this.lockScreen()
     void this.ctx?.resume()
     if (this.snap.state !== 'recording') return
     const idle = (Date.now() - this.lastData) / 1000
-    if (idle > 15 && !this.gapStart) {
-      this.gapStart = { at: Math.max(0, this.elapsed() - idle), reason: '画面ロック中に停止' }
-      this.set({ interrupted: '画面ロック中に停止' })
+    if (idle > 9 && !this.gapStart) {
+      this.gapStart = { at: Math.max(0, this.elapsed() - idle), reason: '画面を離れている間に停止' }
+      this.set({ interrupted: '画面を離れている間に停止' })
     }
     if (this.gapStart || !this.micAlive()) void this.recover()
   }
   private tick = () => {
     if (this.snap.state !== 'recording') return
-    if (this.level() > 0.0006) this.quietSince = 0
+    // 音量計そのものが止まっているとき（出力先がない・OSに中断された）は、無音と取り違えない
+    const now = this.ctx?.currentTime ?? 0, metering = !!this.analyser && now > this.ctxTime
+    this.ctxTime = now
+    if (!metering || this.level() > 0.00005) this.quietSince = 0
     else this.quietSince ||= Date.now()
-    const silent = !!this.analyser && this.ctx?.state === 'running' && !!this.quietSince && Date.now() - this.quietSince > 12000
+    const silent = !!this.quietSince && Date.now() - this.quietSince > 15000
     if (silent !== this.snap.silent) this.set({ silent })
     if (document.visibilityState === 'visible' && Date.now() - this.lastData > 15000) {
       if (!this.gapStart) this.gapStart = { at: Math.max(0, this.elapsed() - 15), reason: '録音データが途切れました' }
@@ -247,13 +262,38 @@ class Recorder {
   }
 
   // ---- 画面・OS ----
+  /** 画面が消えないようにする。OS に解除されたら、表示中であれば取り直す */
   private lockScreen = async () => {
-    if (this.wakeLock && !this.wakeLock.released) return
+    if (!this.snap.keepOpen || document.visibilityState !== 'visible' || (this.wakeLock && !this.wakeLock.released)) return
     try {
-      this.wakeLock = await navigator.wakeLock.request('screen')
-      this.wakeLock.addEventListener('release', () => this.set({ wake: false }))
+      const w = (this.wakeLock = await navigator.wakeLock.request('screen'))
+      if (this.snap.state === 'idle') { void w.release(); return }
+      w.addEventListener('release', () => {
+        if (this.wakeLock !== w) return
+        this.set({ wake: false })
+        setTimeout(() => { if (this.active()) void this.lockScreen() }, 800)
+      })
       this.set({ wake: true })
     } catch { this.set({ wake: false }) }
+  }
+  private active() { return this.snap.state === 'recording' || this.snap.state === 'paused' }
+  private async tell() {
+    if (!this.notify || !('Notification' in window) || Notification.permission !== 'granted') return
+    const r = await navigator.serviceWorker?.getRegistration()
+    await r?.showNotification('録音が止まっています', { body: 'ここを押してゼミログに戻ると、録音を再開します。', tag: 'rec-stopped', icon: './icon-192.png', requireInteraction: true }).catch(() => {})
+  }
+  private async untell() {
+    const r = await navigator.serviceWorker?.getRegistration()
+    for (const n of (await r?.getNotifications?.({ tag: 'rec-stopped' }).catch(() => [])) ?? []) n.close()
+  }
+  /** 電池残量は Android の Chrome だけが教えてくれる */
+  private async watchBattery() {
+    type B = EventTarget & { level: number; charging: boolean }
+    const b = await (navigator as Navigator & { getBattery?: () => Promise<B> }).getBattery?.().catch(() => null)
+    if (!b || !this.active()) return
+    const f = () => this.set({ battery: { level: b.level, charging: b.charging } })
+    f(); b.addEventListener('levelchange', f); b.addEventListener('chargingchange', f)
+    this.batteryOff = () => { b.removeEventListener('levelchange', f); b.removeEventListener('chargingchange', f) }
   }
   /** ロックを保持しているページは、ブラウザーの凍結対象から外れる */
   private hold() { void navigator.locks?.request(LOCK, () => new Promise<void>((r) => { this.release = r })) }
@@ -271,9 +311,10 @@ class Recorder {
   private cleanup() {
     clearInterval(this.timer)
     this.stream?.getTracks().forEach((t) => { t.onended = t.onmute = t.onunmute = null; t.stop() })
-    this.stream = null; this.live = null; this.analyser = null; this.mark = 0; this.acc = 0; this.quietSince = 0
+    this.stream = null; this.live = null; this.analyser = null; this.mark = 0; this.acc = 0; this.quietSince = 0; this.ctxTime = 0
     void this.ctx?.close().catch(() => {}); this.ctx = null
-    void this.wakeLock?.release().catch(() => {}); this.wakeLock = null
+    const w = this.wakeLock; this.wakeLock = null; void w?.release().catch(() => {})
+    this.batteryOff?.(); this.batteryOff = null; void this.untell()
     this.release?.(); this.release = null
     document.removeEventListener('visibilitychange', this.onVisible)
     removeEventListener('pageshow', this.onVisible)

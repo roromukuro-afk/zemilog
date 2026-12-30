@@ -19,7 +19,7 @@ test('録音: しおり・メモ・一時停止・ポケットモード・別画
   await page.getByRole('button', { name: '疑問' }).click(); await page.getByLabel('メモ', { exact: true }).fill('出典を確認'); await page.getByRole('button', { name: 'メモを残す' }).click(); await expect(page.locator('.marks li')).toHaveCount(2)
   await page.getByRole('button', { name: '一時停止' }).click(); const t = await page.locator('.clock').innerText(); await page.waitForTimeout(2200); expect(await page.locator('.clock').innerText()).toBe(t)
   await page.getByRole('button', { name: '再開' }).click()
-  await page.getByRole('button', { name: 'ポケットモード' }).click(); await page.screenshot({ path: 'shots/pocket.png' }); const b = await page.getByRole('button', { name: /長押しで/ }).boundingBox(); await page.mouse.move(b!.x + 50, b!.y + 50); await page.mouse.down(); await page.waitForTimeout(1500); await page.mouse.up(); await expect(page.locator('.pocket')).toHaveCount(0)
+  await page.getByRole('button', { name: '暗くする' }).click(); await page.screenshot({ path: 'shots/pocket.png' }); const b = await page.getByRole('button', { name: /長押しで/ }).boundingBox(); await page.mouse.move(b!.x + 50, b!.y + 50); await page.mouse.down(); await page.waitForTimeout(1500); await page.mouse.up(); await expect(page.locator('.pocket')).toHaveCount(0)
   await page.getByRole('button', { name: '録音を続けたまま他の画面へ' }).click(); await expect(page.locator('.recbar')).toContainText('録音中'); await page.waitForTimeout(1500); await page.locator('.recbar a').click()
   await page.getByRole('button', { name: '終わる' }).click(); await page.getByRole('dialog').getByRole('button', { name: '終わる' }).click(); await expect(page.locator('.play')).toBeVisible()
   const [rec] = await rows(page, 'recordings'), parts = (await rows(page, 'parts')).sort((a, b) => a.idx - b.idx)

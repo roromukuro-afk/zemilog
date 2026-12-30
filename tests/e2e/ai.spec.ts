@@ -34,11 +34,12 @@ test('Claude: 校正案・論点・つながり・資料を作る', async ({ pag
     const b = r.request().postDataJSON(); asked.push({ b, h: r.request().headers() }); const p = JSON.stringify(b.output_config.format.schema.properties)
     const body = p.includes('fixes') ? { fixes: [{ line: 0, wrong: '自主済み', right: '自主ゼミ', reason: '文脈に合わない' }, { line: 0, wrong: '存在しない語', right: 'x', reason: '' }] }
       : p.includes('nodes') ? { summary: 'ナッジの透明性と自己決定を論じた。', nodes: [{ id: 1, parent: 0, type: 'issue', text: 'ナッジは自己決定を損なうか', lines: [2, 999] }, { id: 2, parent: 1, type: 'counter', text: '多くの人は設定を変えられると気づかない', lines: [4] }] }
+      : p.startsWith('{"items"') ? { items: [{ type: 'decision', text: '二つの条件を比較する' }, { type: 'todo', text: '質問紙の案を作る' }] }
       : p.includes('relations') ? { concepts: [{ label: 'ナッジ', kind: 'concept', aliases: ['ナッチ'], note: '中心概念' }, { label: '自己決定', kind: 'concept', aliases: [], note: '' }], relations: [{ from: 'ナッジ', to: '自己決定', relation: '損なう恐れ' }] }
       : { title: 'ナッジと自己決定（議事録）', body: '## 決定事項\n\n- 二条件を比較する' }
     return r.fulfill({ headers: { ...cors, 'content-type': 'text/event-stream' }, body: reply(body) })
   })
-  await setting(page, { llm: 'claude', claudeKey: 'sk-test' }); await load(page)
+  await setting(page, { llm: 'claude', claudeKey: 'sk-test' }); await page.getByRole('button', { name: 'AIの動作を試す' }).click(); await expect(page.getByText('動作しました。')).toBeVisible(); asked.length = 0; await load(page)
   await page.getByRole('button', { name: '不自然な箇所を直す' }).click(); const fix = page.locator('mark.ai', { hasText: '自主済み' }); await expect(fix).toBeVisible(); await fix.click(); await expect(page.getByText('文脈に合わない')).toBeVisible(); await page.getByRole('button', { name: '直す', exact: true }).click(); await page.getByRole('button', { name: '覚える' }).click()
   await page.getByRole('button', { name: '論点に整理' }).click(); await expect(page.locator('.nd .nd', { hasText: '気づかない' })).toBeVisible(); await expect(page.getByText('ナッジの透明性と自己決定を論じた。')).toBeVisible()
   await page.getByRole('tab', { name: '文字起こし' }).click(); await page.getByRole('button', { name: '用語のつながり' }).click(); await page.getByRole('button', { name: '見る' }).click(); await expect(page.locator('.graph canvas')).toHaveAttribute('aria-label', /自己決定/)

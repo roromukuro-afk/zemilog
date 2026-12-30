@@ -5,6 +5,7 @@ import { exportBackup, importBackup } from '../db/backup'
 import { db, uid, type Member, type Rule } from '../db/schema'
 import { setSetting, useSettings, type Settings as S } from '../db/settings'
 import { listModels } from '../ai/gemini'
+import { testSpeech, testText } from '../ai/selftest'
 import { applyRulesToAll, kick } from '../ai/transcribe'
 import { deleteModels, downloadModels, FULL_SET, modelReady, SPEAKER_SET } from '../engine/models'
 import { shareOrSave } from '../lib/files'
@@ -21,12 +22,14 @@ function Text({ k, label, type = 'text', placeholder }: { k: 'geminiKey' | 'clau
 
 export function Settings() {
   const s = useSettings(), t = useTask(), file = useRef<HTMLInputElement>(null)
-  const [ready, setReady] = useState<{ full: boolean; spk: boolean } | null>(null), [dl, setDl] = useState<number | null>(null), [use, setUse] = useState<StorageEstimate & { persisted?: boolean } | null>(null), [exp, setExp] = useState(false), [models, setModels] = useState<string[]>([])
+  const [ready, setReady] = useState<{ full: boolean; spk: boolean } | null>(null), [dl, setDl] = useState<number | null>(null), [use, setUse] = useState<StorageEstimate & { persisted?: boolean } | null>(null), [exp, setExp] = useState(false), [models, setModels] = useState<string[]>([]), [said, setSaid] = useState<{ k: string; ok: boolean; text: string } | null>(null)
   const counts = useLiveQuery(async () => ({ rules: await db.rules.count(), terms: await db.terms.count(), members: await db.members.count() }))
   const refresh = () => { void Promise.all([modelReady(FULL_SET), modelReady(SPEAKER_SET)]).then(([full, spk]) => setReady({ full, spk })); void navigator.storage?.estimate?.().then(async (e) => setUse({ ...e, persisted: await navigator.storage.persisted?.() })) }
   useEffect(refresh, [])
   const load = (set: typeof FULL_SET) => t.run('音声モデルをダウンロードしています', async (signal) => { try { setDl(0); await downloadModels(set, s.modelBase, (a, b) => setDl(a / b), signal); toast('ダウンロードしました。オフラインでも使えます'); await db.recordings.where('asr').equals('error').modify({ asr: 'queued' }); void kick() } finally { setDl(null); refresh() } })
   const check = () => t.run('接続を確かめています', async () => { const m = await listModels(s.geminiKey); setModels(m); toast('Gemini に接続できました'); if (!m.includes(s.geminiAsrModel)) toast(`「${s.geminiAsrModel}」が見つかりません。モデル名を確認してください`, undefined, 7000) })
+  const attempt = (k: string, label: string, f: (x: AbortSignal) => Promise<string>) => t.run(label, async (signal) => { setSaid(null); try { setSaid({ k, ok: true, text: await f(signal) }) } catch (e) { if (!signal.aborted) setSaid({ k, ok: false, text: errText(e) }) } })
+  const Said = ({ k }: { k: string }) => said?.k === k ? <p className={`note${said.ok ? '' : ' warn'}`} role="status">{said.ok ? '動作しました。' : ''}{said.text}</p> : null
   const set = <K extends keyof S>(k: K, v: S[K]) => { void setSetting(k, v) }
   const size = FULL_SET.reduce((a, m) => a + m.size, 0)
   return (
@@ -36,7 +39,7 @@ export function Settings() {
         <section className="col"><h2>文字起こしの方法</h2>
           <div className="chips"><button className="chip" aria-pressed={s.engine === 'local'} onClick={() => set('engine', 'local')}>端末内で処理</button><button className="chip" aria-pressed={s.engine === 'gemini'} onClick={() => set('engine', 'gemini')}>Gemini を使う</button></div>
           {s.engine === 'local' ? <><p className="sub">無料で、音声は端末の外に出ません。最初に音声モデル（約{Math.round(size / 1048576)}MB）をダウンロードします。専門用語は間違えやすいので、修正の学習と用語集を活用してください。</p>{ready && (ready.full ? <Row label="音声モデル" sub="ダウンロード済み"><button className="btn sm" onClick={async () => { if (await confirmDlg('音声モデルを削除しますか？', '端末内の文字起こしに再び使うには、ダウンロードし直す必要があります。', '削除')) { await deleteModels(); refresh() } }}>削除</button></Row> : <button className="btn pri" disabled={!!t.busy} onClick={() => load(FULL_SET)}><Download size={18} />音声モデルをダウンロード</button>)}</>
-            : <><p className="sub">端末内より正確で、長い録音も短時間で終わります。音声は Google に送信されます。</p><p className="note warn">Gemini の無料枠で送った内容は、Google の製品改善に使われることがあります。未発表の研究や個人情報を扱う場合は、有料枠のキーか「端末内で処理」を選んでください。</p><Text k="geminiKey" label="Gemini APIキー" type="password" placeholder="AIza…" /><div className="row wrap"><button className="btn sm" disabled={!s.geminiKey || !!t.busy} onClick={check}>接続を確かめる</button><a className="sub" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">キーを取得</a></div><Text k="geminiAsrModel" label="文字起こしモデル" />
+            : <><p className="sub">端末内より正確で、長い録音も短時間で終わります。音声は Google に送信されます。</p><p className="note warn">Gemini の無料枠で送った内容は、Google の製品改善に使われることがあります。未発表の研究や個人情報を扱う場合は、有料枠のキーか「端末内で処理」を選んでください。</p><Text k="geminiKey" label="Gemini APIキー" type="password" placeholder="AIza…" /><div className="row wrap"><button className="btn sm" disabled={!s.geminiKey || !!t.busy} onClick={check}>接続を確かめる</button><a className="sub" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">キーを取得</a></div><Text k="geminiAsrModel" label="文字起こしモデル" /><button className="btn sm" disabled={!s.geminiKey || !!t.busy} onClick={() => attempt('speech', '最新の録音の冒頭で試しています', testSpeech)}>文字起こしを試す</button><Said k="speech" />
               {ready && !ready.spk && <div className="note col"><span>約10分ごとに分けて処理するため、同じ人を録音全体で見分けるには声紋モデル（約30MB）が必要です。</span><button className="btn sm" disabled={!!t.busy} onClick={() => load(SPEAKER_SET)}><Download size={16} />声紋モデルをダウンロード</button></div>}</>}
           <Row label="録音後すぐに文字起こしする"><Switch label="録音後すぐに文字起こしする" on={s.autoTranscribe} set={(v) => set('autoTranscribe', v)} /></Row>
         </section>
@@ -45,6 +48,7 @@ export function Settings() {
           {s.llm === 'none' && <p className="sub">AIなしでも、手がかり語による論点の下書き、用語の抽出、資料の組み立てが使えます。</p>}
           {s.llm === 'claude' && <><Text k="claudeKey" label="Claude APIキー" type="password" placeholder="sk-ant-…" /><Text k="claudeModel" label="モデル" /><p className="tiny">文字起こしの文章が Anthropic に送信され、30日間保持されます。<a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener noreferrer">キーを取得</a></p></>}
           {s.llm === 'gemini' && <>{s.engine !== 'gemini' && <Text k="geminiKey" label="Gemini APIキー" type="password" placeholder="AIza…" />}<Text k="geminiModel" label="モデル" />{!!models.length && <div className="hs">{models.filter((m) => /^gemini.*(flash|pro)/.test(m) && !/image|tts|live|audio/.test(m)).slice(0, 14).map((m) => <button key={m} className="chip" aria-pressed={s.geminiModel === m} onClick={() => set('geminiModel', m)}>{m}</button>)}</div>}<p className="tiny">文字起こしの文章が Google に送信されます。</p></>}
+          {s.llm !== 'none' && <><button className="btn sm" disabled={!!t.busy || !(s.llm === 'claude' ? s.claudeKey : s.geminiKey)} onClick={() => attempt('text', '短い会話で試しています', testText)}>AIの動作を試す</button><Said k="text" /></>}
           {s.llm !== 'none' && <p className="tiny">APIキーはこの端末のブラウザーにだけ保存され、バックアップには含まれません。利用料は各社からキーの持ち主に請求されます。</p>}
         </section>
         <section><h2>学習</h2><Link href="#/settings/rules" label="覚えた修正" n={`${counts?.rules ?? 0}件`} /><Link href="#/settings/terms" label="用語集" n={`${counts?.terms ?? 0}語`} /><Link href="#/settings/members" label="参加者と声" n={`${counts?.members ?? 0}人`} />

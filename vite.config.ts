@@ -18,7 +18,7 @@ function serviceWorker(): Plugin {
   let out = 'dist'
   return { name: 'sw', apply: 'build', configResolved(c) { out = c.build.outDir }, closeBundle() {
     const list = fs.readdirSync(out, { recursive: true, withFileTypes: true }).filter((d) => d.isFile()).map((d) => path.relative(out, path.join(d.parentPath, d.name)).replaceAll('\\', '/'))
-    const shell = list.filter((f) => !/^(ort|pdfjs)\/|^_headers$|^sw\.js$|^index\.html$|\.map$|\.wasm$/.test(f)).sort()
+    const shell = list.filter((f) => !/^(ort|pdfjs|fonts)\/|^_headers$|^sw\.js$|^index\.html$|\.map$|\.wasm$/.test(f)).sort()
     const hash = createHash('sha256'); for (const f of [...shell, 'index.html']) hash.update(f).update(fs.readFileSync(path.join(out, f)))
     const sw = path.join(out, 'sw.js')
     fs.writeFileSync(sw, fs.readFileSync(sw, 'utf8').replace('__VERSION__', hash.digest('hex').slice(0, 12)).replace("['__FILES__']", JSON.stringify(['./', ...shell.map((f) => './' + f)])))

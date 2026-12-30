@@ -1,7 +1,8 @@
 /** 端末内データの書き出し・読み込み（zip）。音声や添付ファイルは圧縮せずそのまま入れる */
 import { Zip, ZipPassThrough, ZipDeflate, unzip, strToU8, strFromU8 } from 'fflate'
 import { db, type FileRec, type Part } from './schema'
-import { SECRET_KEYS } from './settings'
+import { DEVICE_KEYS, SECRET_KEYS } from './settings'
+const SKIP = [...SECRET_KEYS, ...DEVICE_KEYS]
 
 const TABLES = ['pages', 'recordings', 'utterances', 'marks', 'refs', 'nodes', 'concepts', 'edges', 'mentions', 'rules', 'terms', 'members', 'docs', 'settings'] as const
 const FORMAT = 'zemilog-backup'
@@ -17,7 +18,7 @@ export async function exportBackup(o: { audio: boolean; files: boolean; voices: 
   text('meta.json', { format: FORMAT, version: 1, createdAt: Date.now(), audio: o.audio, files: o.files })
   for (const t of TABLES) {
     let rows: unknown[] = await db.table(t).toArray()
-    if (t === 'settings') rows = (rows as { key: string }[]).filter((r) => !SECRET_KEYS.includes(r.key))
+    if (t === 'settings') rows = (rows as { key: string }[]).filter((r) => !SKIP.includes(r.key))
     if (t === 'recordings') rows = (rows as { status: string }[]).filter((r) => r.status === 'saved')
     if (t === 'members' && !o.voices) rows = (rows as object[]).map((m) => ({ ...m, voice: undefined, voiceSec: 0 }))
     if (t === 'recordings' && !o.voices) rows = (rows as { speakers: object[] }[]).map((r) => ({ ...r, speakers: r.speakers.map((s) => ({ ...s, centroid: undefined })) }))
@@ -42,7 +43,7 @@ export async function importBackup(blob: Blob): Promise<{ recordings: number; pa
   await db.transaction('rw', db.tables, async () => {
     for (const t of TABLES) {
       const rows = json(`${t}.json`)
-      if (t === 'settings') await db.settings.bulkPut(rows.filter((r: { key: string }) => !SECRET_KEYS.includes(r.key)))
+      if (t === 'settings') await db.settings.bulkPut(rows.filter((r: { key: string }) => !SKIP.includes(r.key)))
       else await db.table(t).bulkPut(rows)
     }
     for (const p of json('parts.json') as Part[]) if (z[`audio/${p.id}`]) await db.parts.put({ ...p, blob: new Blob([z[`audio/${p.id}`] as Uint8Array<ArrayBuffer>], { type: p.mime }) })

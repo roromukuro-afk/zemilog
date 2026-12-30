@@ -82,6 +82,7 @@ test('論点・宿題・用語のつながり・資料の書き出し', async ({
   await expect(page.locator('.app .md h2', { hasText: '決定事項' })).toBeVisible(); await page.screenshot({ path: 'shots/doc.png' })
   const save = (name: RegExp) => dl(page, async () => { await page.getByRole('button', { name: '書き出す', exact: true }).click(); await page.getByRole('button', { name }).click() })
   const docx = await save(/^Word/); fs.writeFileSync('shots/out.docx', docx); expect(strFromU8(unzipSync(docx)['word/document.xml'])).toContain('決定事項')
+  const pdf = await save(/^PDF/); fs.writeFileSync('shots/out.pdf', pdf); expect(pdf.subarray(0, 5).toString()).toBe('%PDF-'); expect(pdf.length).toBeGreaterThan(15000)
   const pptx = await save(/^PowerPoint/); fs.writeFileSync('shots/out.pptx', pptx); expect(Object.keys(unzipSync(pptx)).filter((k) => /slides\/slide\d+\.xml$/.test(k)).length).toBeGreaterThan(3)
   expect((await save(/^Markdown/)).toString()).toContain('## 宿題')
 })

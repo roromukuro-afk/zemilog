@@ -43,15 +43,18 @@ APIキーは端末のブラウザーに保存され、バックアップには�
 
 ## 知っておいてほしい制約
 
-- **iPhone / iPad では、画面を消す・別のアプリに切り替えると録音が止まります。** iOSがWebページのマイクを止めるためで、Webアプリからは回避できません。
-  - 録音中は「ポケットモード」で画面を点けたまま黒くしてください。
+- **iPhone / iPad では、画面を消す・別のアプリに切り替えると録音が止まります。** iOSがWebページのマイクを止めるためで、Webアプリからは回避できません。そのため「開きっぱなしで録る」を使います。
+  - 画面が自動で消えないようにし、20秒さわらないと暗い画面に切り替えて電池を節約します。さわると戻ります。
+  - 「暗くする」を押したときは、ポケットの中などでの誤操作を防ぐため、長押しで戻ります。
+  - 電話などで止まった区間は時刻つきで記録し、戻ると自動で再開します。ホーム画面に追加していれば、止まったときに通知で知らせることもできます。
   - 画面を消して録りたいときは、標準の「ボイスメモ」で録音し、あとから取り込んでください。
-  - 止まった区間は時刻つきで記録し、画面に戻ると自動で再開します。
-- **Android の Chrome** は、画面を消しても録音が続く設計です。機種の省電力設定によっては止まるため、長時間使う前に試してください。
+- **Android では「画面を消して録る」も選べます。** 機種によって止まることがあるため、最初に端末テストを行い、実際に録れると確かめてから選べるようにしています。
 - データは端末ごとに独立しています。別の端末へは、設定 > データ の書き出し・読み込みで移します。
 - 旧形式の Word（.doc）は保存のみで、表示と検索には .docx が必要です。
 
 ## 開発
+
+録音は約10分ごとに独立したファイルへ分けて保存します。切り替わりで音が途切れないかは、タブを非表示にした長時間録音で測定しています。
 
 ```bash
 npm run dev         # 開発サーバー
@@ -79,5 +82,7 @@ npx tsx scripts/engine-check.mts <モデルのフォルダー> <音声.wav>
 - 音声認識: [SenseVoiceSmall](https://huggingface.co/FunAudioLLM/SenseVoiceSmall)（FunASR Model License、出典の明記が必要）
 - 話者区間の検出: [pyannote/segmentation-3.0](https://huggingface.co/pyannote/segmentation-3.0)（MIT）
 - 声の特徴: [3D-Speaker CAM++](https://github.com/modelscope/3D-Speaker)（Apache-2.0）
+
+PDFには [BIZ UDPGothic](https://github.com/googlefonts/morisawa-biz-ud-gothic)（SIL Open Font License 1.1）を埋め込みます。
 
 ONNX版は [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) の配布物を、利用者の端末が Hugging Face から直接取得します。

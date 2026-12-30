@@ -37,7 +37,11 @@ self.addEventListener('fetch', (e) => {
     const hit = await c.match(e.request, { ignoreSearch: true })
     if (hit) return isolate(hit)
     const r = await fetch(e.request)
-    if (r.ok && r.status === 200 && /\/(assets|ort|pdfjs)\//.test(u.pathname)) await c.put(e.request, r.clone())
+    if (r.ok && r.status === 200 && /\/(assets|ort|pdfjs|fonts)\//.test(u.pathname)) await c.put(e.request, r.clone())
     return isolate(r)
   })())
+})
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close()
+  e.waitUntil((async () => { const w = (await self.clients.matchAll({ type: 'window', includeUncontrolled: true }))[0]; if (w) await w.focus(); else await self.clients.openWindow('./#/rec') })())
 })
