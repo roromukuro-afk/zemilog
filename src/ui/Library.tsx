@@ -1,5 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import { BookOpen, ChevronLeft, Copy, ExternalLink, File as FileI, FileText, Globe, Image as ImageI, Link2, MoreHorizontal, Pencil, Plus, Search as SearchI, Share2, Trash2, Upload } from 'lucide-react'
+import { BookOpen, ChevronLeft, Copy, ExternalLink, File as FileI, FileText, Globe, Image as ImageI, Link2, MoreHorizontal, Pencil, Plus, Search as SearchI, Share2, Table2, Trash2, Upload } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
 import { db, type Ref } from '../db/schema'
 import { ancestors, emptyRef } from '../db/ops'
@@ -11,6 +11,7 @@ import { fmtDate, fmtSize, fmtTime } from '../lib/text'
 import { Act, back, confirmDlg, errText, Field, go, Sheet, toast, undoToast, useDraft } from './kit'
 import { HighlightText } from './Files'
 import { PagePicker } from './PageView'
+import { NewReview, ReviewItem } from './Review'
 
 const STATUS = { unread: '未読', reading: '読書中', read: '読了' } as const
 const TYPES = { article: '論文', book: '書籍', web: 'Web', file: '資料' } as const
@@ -19,7 +20,7 @@ export const RefItem = ({ r }: { r: Ref }) => <a className="item" href={`#/ref/$
 
 export function Library() {
   const refs = useLiveQuery(() => db.refs.orderBy('updatedAt').reverse().toArray())
-  const [q, setQ] = useState(''), [type, setType] = useState<Ref['type'] | ''>(''), [status, setStatus] = useState<Ref['status'] | ''>(''), [tag, setTag] = useState(''), [adding, setAdding] = useState(false), [menu, setMenu] = useState(false)
+  const [q, setQ] = useState(''), [type, setType] = useState<Ref['type'] | ''>(''), [status, setStatus] = useState<Ref['status'] | ''>(''), [tag, setTag] = useState(''), [adding, setAdding] = useState(false), [menu, setMenu] = useState(false), [cmp, setCmp] = useState(false), reviews = useLiveQuery(() => db.reviews.orderBy('updatedAt').reverse().toArray(), [], [])
   const tags = useMemo(() => [...new Set((refs ?? []).flatMap((r) => r.tags))].sort(), [refs])
   if (!refs) return <div className="app" />
   const k = q.toLowerCase()
@@ -31,11 +32,13 @@ export function Library() {
       <main className="pad">
         {refs.length ? <><input className="in" type="search" aria-label="文献を絞り込む" placeholder="題名・著者・メモで絞り込む" value={q} onChange={(e) => setQ(e.target.value)} />
           <div className="hs" style={{ marginTop: 10, marginBottom: 6 }}>{(Object.keys(TYPES) as Ref['type'][]).map((t) => <button key={t} className="chip" aria-pressed={type === t} onClick={() => setType(type === t ? '' : t)}>{TYPES[t]}</button>)}{(Object.keys(STATUS) as Ref['status'][]).map((s) => <button key={s} className="chip" aria-pressed={status === s} onClick={() => setStatus(status === s ? '' : s)}>{STATUS[s]}</button>)}{tags.map((t) => <button key={t} className="chip" aria-pressed={tag === t} onClick={() => setTag(tag === t ? '' : t)}>#{t}</button>)}</div>
+          {!!reviews.length && !k && !type && !status && !tag && <section style={{ marginBottom: 18 }}><h2>文献の比較</h2>{reviews.map((r) => <ReviewItem key={r.id} r={r} />)}</section>}
           {list.map((r) => <RefItem key={r.id} r={r} />)}{!list.length && <p className="empty">条件に合う文献がありません。</p>}</>
           : <div className="empty"><p>論文は題名で探すか、DOIを貼ると書誌情報が入ります。PDF・Word・画像を入れると本文も検索でき、録音の用語と結びつきます。</p><button className="btn pri" onClick={() => setAdding(true)}><Plus size={18} />文献・資料を追加</button></div>}
       </main>
       {adding && <AddRef onClose={() => setAdding(false)} />}
-      {menu && <Sheet title="文献の書き出し" onClose={() => setMenu(false)}><div><Act icon={<Share2 size={20} />} disabled={!list.length} onClick={() => { setMenu(false); void bib() }}>BibTeX で書き出す（{list.length}件）</Act><Act icon={<Copy size={20} />} disabled={!list.length} onClick={() => { setMenu(false); void navigator.clipboard.writeText(list.map(cite).join('\n')).then(() => toast('参考文献一覧をコピーしました')) }}>参考文献一覧をコピー</Act></div></Sheet>}
+      {cmp && <NewReview pageId={null} refs={list} name={tag || '文献一覧'} onClose={() => setCmp(false)} />}
+      {menu && <Sheet title="文献の操作" onClose={() => setMenu(false)}><div><Act icon={<Table2 size={20} />} disabled={list.length < 2} onClick={() => { setMenu(false); setCmp(true) }}>文献を比べる</Act><Act icon={<Share2 size={20} />} disabled={!list.length} onClick={() => { setMenu(false); void bib() }}>BibTeX で書き出す（{list.length}件）</Act><Act icon={<Copy size={20} />} disabled={!list.length} onClick={() => { setMenu(false); void navigator.clipboard.writeText(list.map(cite).join('\n')).then(() => toast('参考文献一覧をコピーしました')) }}>参考文献一覧をコピー</Act></div></Sheet>}
     </div>
   )
 }

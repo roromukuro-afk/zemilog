@@ -5,7 +5,7 @@ import { getSettings } from '../db/settings'
 import { engineBusy, stopEngine, threadCount } from '../engine/client'
 import { downloadModels, modelReady, OCR_SET } from '../engine/models'
 import { isIOS } from '../lib/device'
-import { isPdf, openPdf } from '../lib/files'
+import { isPdf, openPdf, PAGE } from '../lib/files'
 import { base64 } from './gemini'
 import { linkRef } from './analyze'
 import { askJson, llmReady, obj, str } from './llm'
@@ -53,7 +53,7 @@ export async function readFile(f: FileRec, engine: Engine, say: (s: string) => v
   if (engine === 'ai' && !llmReady(await getSettings())) throw new Error('AIのキーが未設定です')
   say(engine === 'local' ? '読み取りの準備をしています（初回は約6MBを読み込みます）' : 'AIに読み取りを頼んでいます')
   const blob = await fileBlob(f), r = engine === 'ai' ? aiReader(signal) : await localReader(say, signal), out: string[] = []
-  const save = async () => { await db.files.update(f.id, { text: out.join('\n\n').slice(0, 1_500_000) }) }
+  const save = async () => { await db.files.update(f.id, { text: out.join(PAGE).slice(0, 1_500_000) }) }
   try {
     if (isPdf(f.mime, f.name)) {
       const doc = await openPdf(blob)

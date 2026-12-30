@@ -52,6 +52,19 @@ export interface DNode {
   id: Id; recordingId: Id; pageId: Id | null; parentId: Id | null; type: NodeType; text: string; spk?: string
   uttIds: Id[]; order: number; done?: boolean; origin: 'manual' | 'ai' | 'auto'
 }
+/** 論点が回をまたいでどう進んだか（テーマごとに1つ） */
+export type StepKind = 'raise' | 'deepen' | 'counter' | 'revise' | 'shift' | 'settle' | 'hold'
+export interface Step { recordingId: Id; kind: StepKind; text: string; uttIds: Id[]; spk?: string }
+export interface Thread { id: Id; title: string; status: 'open' | 'settled' | 'dropped'; steps: Step[]; by: 'ai' | 'cue' | 'me' }
+/** 考えの変化。by が cue のものは、手がかり語で見つけた発言そのもの（to だけを持つ） */
+export interface Shift { id: Id; recordingId: Id; from: string; to: string; why: string; spk?: string; uttIds: Id[]; prev?: { recordingId: Id; uttIds: Id[] }; by: 'ai' | 'cue' | 'me' }
+export interface Evolution { id: Id; updatedAt: number; ai: boolean; recIds: Id[]; overview: string; threads: Thread[]; shifts: Shift[] }
+/** 文献の比較表。cells の鍵は「文献ID:観点ID」 */
+export interface Col { id: string; name: string; hint: string }
+export interface Cell { text: string; quote?: string; fileId?: Id; page?: number; by: 'ai' | 'cue' | 'me'; ok?: boolean; /** 引用が原文に見つからなかった */ lost?: boolean; /** AIが読んだが、本文に記載がなかった */ none?: boolean }
+export type FindingKind = 'agree' | 'differ' | 'trend' | 'gap'
+export interface Finding { id: Id; kind: FindingKind; text: string; refIds: Id[]; by: 'ai' | 'me' }
+export interface Review { id: Id; pageId: Id | null; title: string; refIds: Id[]; cols: Col[]; cells: Record<string, Cell>; findings: Finding[]; createdAt: number; updatedAt: number }
 export type ConceptKind = 'concept' | 'method' | 'person' | 'work' | 'data'
 export interface Concept { id: Id; label: string; kind: ConceptKind; aliases: string[]; note: string; origin: 'manual' | 'ai' | 'auto'; createdAt: number }
 export interface Edge { id: Id; from: Id; to: Id; label: string; origin: 'manual' | 'ai' | 'auto'; weight: number }
@@ -88,6 +101,8 @@ export class ZemiDB extends Dexie {
   settings!: EntityTable<Setting, 'key'>
   segments!: EntityTable<Segment, 'id'>
   highlights!: EntityTable<Highlight, 'id'>
+  evolutions!: EntityTable<Evolution, 'id'>
+  reviews!: EntityTable<Review, 'id'>
   trash!: EntityTable<import('./trash').TrashItem, 'id'>
   bin!: Table<{ id: Id; seq: number; data: ArrayBuffer }, [string, number]>
   constructor(name = 'zemilog') {
@@ -115,6 +130,7 @@ export class ZemiDB extends Dexie {
     this.version(2).stores({ bin: '[id+seq], id' })
     this.version(3).stores({ trash: 'id, at' })
     this.version(4).stores({ highlights: 'id, fileId' })
+    this.version(5).stores({ evolutions: 'id', reviews: 'id, pageId, updatedAt' })
   }
 }
 export const db = new ZemiDB()

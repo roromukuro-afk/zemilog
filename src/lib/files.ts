@@ -17,6 +17,8 @@ export async function openPdf(blob: Blob): Promise<PDFDocumentProxy> {
     isEvalSupported: false,
   } as Parameters<(typeof import('pdfjs-dist'))['getDocument']>[0]).promise
 }
+/** 本文の中のページの区切り。引用がどのページにあるかを調べるのに使う */
+export const PAGE = '\n\f\n'
 export async function pdfText(blob: Blob, maxPages = 400): Promise<{ text: string; first: string; title: string; author: string; pages: number }> {
   const doc = await openPdf(blob)
   try {
@@ -30,7 +32,7 @@ export async function pdfText(blob: Blob, maxPages = 400): Promise<{ text: strin
       page.cleanup()
     }
     const info = (await doc.getMetadata().catch(() => null))?.info as { Title?: string; Author?: string } | undefined
-    return { text: out.join('\n\n'), first: out.slice(0, 2).join('\n'), title: info?.Title ?? '', author: info?.Author ?? '', pages: doc.numPages }
+    return { text: out.join(PAGE), first: out.slice(0, 2).join('\n'), title: info?.Title ?? '', author: info?.Author ?? '', pages: doc.numPages }
   } finally { void doc.loadingTask.destroy() }
 }
 export async function docxHtml(blob: Blob): Promise<string> {

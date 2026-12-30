@@ -17,7 +17,7 @@ import { PagePicker } from './PageView'
 import { player } from '../rec/player'
 
 export const useRec = () => useSyncExternalStore(recorder.subscribe, recorder.getSnapshot)
-export const LABELS = ['重要', '疑問', '決定', '宿題', 'あとで調べる']
+export const LABELS = ['重要', '疑問', '考えが変わった', '決定', '宿題', 'あとで調べる']
 
 export function RecordScreen({ query }: { query: URLSearchParams }) {
   const s = useRec()

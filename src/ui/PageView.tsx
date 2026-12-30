@@ -1,10 +1,11 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import { ArrowDown, ArrowUp, ChevronLeft, FileText, FolderInput, MoreHorizontal, Pencil, Plus, Trash2, Upload } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronLeft, FileText, FolderInput, MoreHorizontal, Pencil, Plus, Table2, Trash2, Upload } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { db, type Page } from '../db/schema'
 import { ancestors, childrenOf, movePage, reorderPage, subtree, touchPage } from '../db/ops'
 import { trashPage } from '../db/trash'
 import { fmtDate } from '../lib/text'
+import { Flow } from './Flow'
 import { createPage, RecItem, Tree } from './Home'
 import { Act, confirmDlg, errText, go, mc, promptDlg, Sheet, Tabs, toast, undoToast, useDraft } from './kit'
 import { AddRef, RefItem } from './Library'
@@ -12,12 +13,13 @@ import { MarksList } from './Marks'
 import { Md } from './Md'
 import { MakeDoc } from './DocView'
 import { NodeTree } from './Nodes'
+import { NewReview, ReviewItem } from './Review'
 
-type Tab = 'top' | 'recs' | 'marks' | 'refs' | 'nodes' | 'docs'
+type Tab = 'top' | 'recs' | 'marks' | 'refs' | 'nodes' | 'flow' | 'docs'
 export function PageView({ id, query }: { id: string; query: URLSearchParams }) {
   const [tab, setTab] = useState<Tab>((query.get('tab') as Tab) || 'top')
   const [deep, setDeep] = useState(true)
-  const [menu, setMenu] = useState(false), [move, setMove] = useState(false), [adding, setAdding] = useState(false), [making, setMaking] = useState(false)
+  const [menu, setMenu] = useState(false), [move, setMove] = useState(false), [adding, setAdding] = useState(false), [making, setMaking] = useState(false), [cmp, setCmp] = useState(false)
   useEffect(() => { setTab((query.get('tab') as Tab) || 'top') }, [id])
   const d = useLiveQuery(async () => {
     const pages = await db.pages.toArray()
@@ -27,7 +29,8 @@ export function PageView({ id, query }: { id: string; query: URLSearchParams }) 
     const [recs, refs, docs] = await Promise.all([db.recordings.where('pageId').anyOf(ids).toArray(), db.refs.where('pageIds').anyOf(ids).distinct().toArray(), db.docs.where('pageId').anyOf(ids).toArray()])
     const marks = await db.marks.where('recordingId').anyOf(recs.map((r) => r.id)).count()
     const nodes = await db.nodes.where('recordingId').anyOf(recs.map((r) => r.id)).toArray()
-    return { pages, page, recs: recs.sort((a, b) => b.createdAt - a.createdAt), refs: refs.sort((a, b) => b.updatedAt - a.updatedAt), docs: docs.sort((a, b) => b.updatedAt - a.updatedAt), nodes, marks, allRecs: await db.recordings.toArray() }
+    const reviews = (await db.reviews.where('pageId').anyOf(ids).toArray()).sort((a, b) => b.updatedAt - a.updatedAt)
+    return { pages, page, reviews, recs: recs.sort((a, b) => b.createdAt - a.createdAt), refs: refs.sort((a, b) => b.updatedAt - a.updatedAt), docs: docs.sort((a, b) => b.updatedAt - a.updatedAt), nodes, marks, allRecs: await db.recordings.toArray() }
   }, [id, deep])
   if (d === undefined) return <div className="app" />
   if (!d) return <div className="app"><p className="empty">このページは削除されています。<a className="btn" href="#/">テーマ一覧へ</a></p></div>
@@ -47,17 +50,18 @@ export function PageView({ id, query }: { id: string; query: URLSearchParams }) 
         {!!path.length && <nav className="crumb" aria-label="階層">{path.map((p) => <span key={p.id}><a href={`#/p/${p.id}`}>{p.title}</a> /</span>)}</nav>}
         <h1 style={{ borderLeft: `6px solid ${mc(page.color)}`, paddingLeft: 12, overflowWrap: 'anywhere' }}>{page.title}</h1>
       </div>
-      <Tabs cur={tab} set={(t) => { setTab(t); go(`p/${id}?tab=${t}`, true) }} tabs={[{ id: 'top', label: '概要' }, { id: 'recs', label: '録音', n: d.recs.length }, { id: 'marks', label: 'メモ', n: d.marks }, { id: 'refs', label: '文献', n: d.refs.length }, { id: 'nodes', label: '論点', n: d.nodes.filter((n) => n.type === 'issue').length }, { id: 'docs', label: '資料', n: d.docs.length }]} />
+      <Tabs cur={tab} set={(t) => { setTab(t); go(`p/${id}?tab=${t}`, true) }} tabs={[{ id: 'top', label: '概要' }, { id: 'recs', label: '録音', n: d.recs.length }, { id: 'marks', label: 'メモ', n: d.marks }, { id: 'refs', label: '文献', n: d.refs.length }, { id: 'nodes', label: '論点', n: d.nodes.filter((n) => n.type === 'issue').length }, { id: 'flow', label: '変遷' }, { id: 'docs', label: '資料', n: d.docs.length }]} />
       <main className="pad" style={{ paddingTop: 16 }}>
-        {tab !== 'top' && hasKids && <label className="row sub" style={{ minHeight: 40 }}><input type="checkbox" checked={deep} onChange={(e) => setDeep(e.target.checked)} style={{ width: 20, height: 20 }} />子ページの分も表示</label>}
+        {tab !== 'top' && tab !== 'flow' && hasKids && <label className="row sub" style={{ minHeight: 40 }}><input type="checkbox" checked={deep} onChange={(e) => setDeep(e.target.checked)} style={{ width: 20, height: 20 }} />子ページの分も表示</label>}
         {tab === 'top' && <Overview page={page} pages={pages} recs={d.allRecs} />}
         {tab === 'recs' && <>
           <div className="row wrap" style={{ paddingBottom: 6 }}><a className="btn red" href={`#/rec?page=${id}`}>このテーマで録音</a><a className="btn" href={`#/rec?page=${id}&import=1`}><Upload size={17} />音声を取り込む</a></div>
           {d.recs.map((r) => <RecItem key={r.id} r={r} sub={where(r.pageId)} />)}{!d.recs.length && <p className="empty">まだ録音がありません。</p>}
         </>}
         {tab === 'marks' && <MarksList recs={d.recs} />}
-        {tab === 'refs' && <><button className="btn" onClick={() => setAdding(true)}><Plus size={17} />文献・資料を追加</button>{d.refs.map((r) => <RefItem key={r.id} r={r} />)}{!d.refs.length && <p className="empty">論文のDOI、PDF・Word・画像、Webページのリンクをこのテーマに登録できます。</p>}</>}
+        {tab === 'refs' && <><button className="btn" onClick={() => setAdding(true)}><Plus size={17} />文献・資料を追加</button>{d.refs.length > 1 && <button className="btn" style={{ marginLeft: 8 }} onClick={() => setCmp(true)}><Table2 size={17} />文献を比べる</button>}{d.reviews.map((r) => <ReviewItem key={r.id} r={r} />)}{d.refs.map((r) => <RefItem key={r.id} r={r} />)}{!d.refs.length && <p className="empty">論文のDOI、PDF・Word・画像、Webページのリンクをこのテーマに登録できます。</p>}</>}
         {tab === 'nodes' && <div className="col" style={{ gap: 26 }}>{d.recs.filter((r) => d.nodes.some((n) => n.recordingId === r.id)).map((r) => <section key={r.id}><a className="row" style={{ color: 'inherit', textDecoration: 'none' }} href={`#/r/${r.id}?tab=nodes`}><h3 className="grow">{r.title}</h3><span className="tiny num">{fmtDate(r.createdAt)}</span></a><NodeTree rec={r} nodes={d.nodes.filter((n) => n.recordingId === r.id)} /></section>)}{!d.nodes.length && <p className="empty">録音を文字起こしして「論点に整理」すると、ここに議論の流れがたまります。</p>}</div>}
+        {tab === 'flow' && <Flow pageId={id} title={page.title} />}
         {tab === 'docs' && <><button className="btn" onClick={() => setMaking(true)} disabled={!d.recs.length}><Plus size={17} />資料を作る</button>{d.docs.map((x) => <a className="item" key={x.id} href={`#/d/${x.id}`}><FileText size={20} color="var(--sub)" /><span className="grow"><span className="n">{x.title}</span><br /><span className="tiny num">{fmtDate(x.updatedAt)}</span></span></a>)}{!d.docs.length && <p className="empty">{d.recs.length ? '議事録、レジュメ、研究ノート、スライドを作れます。' : '録音を追加すると、議事録やレジュメを作れます。'}</p>}</>}
       </main>
       {menu && <Sheet title={page.title} onClose={() => setMenu(false)}><div>
@@ -69,6 +73,7 @@ export function PageView({ id, query }: { id: string; query: URLSearchParams }) 
       </div><div className="f"><span>状態</span><div className="chips">{([['active', '進行中'], ['paused', '休止'], ['done', '完了']] as const).map(([k, l]) => <button key={k} className="chip" aria-pressed={page.status === k} onClick={() => touchPage(id, { status: k })}>{l}</button>)}</div></div>
         <div className="f"><span>色</span><div className="chips">{Array.from({ length: 8 }, (_, i) => <button key={i} aria-label={`色${i + 1}`} aria-pressed={page.color === i} onClick={() => touchPage(id, { color: i })} style={{ width: 40, height: 40, borderRadius: 20, background: mc(i), outline: page.color === i ? '3px solid var(--ink)' : 'none', outlineOffset: 2 }} />)}</div></div></Sheet>}
       {move && <PagePicker title="移動先を選ぶ" pages={pages.filter((p) => !subtree(pages, id).includes(p.id))} none="いちばん上の階層" onClose={() => setMove(false)} onPick={async (p) => { try { await movePage(id, p); setMove(false); toast('移動しました') } catch (e) { toast(errText(e)) } }} />}
+      {cmp && <NewReview pageId={id} refs={d.refs} name={page.title} onClose={() => setCmp(false)} />}
       {adding && <AddRef pageId={id} onClose={() => setAdding(false)} />}
       {making && <MakeDoc scope={{ pageId: id }} onClose={() => setMaking(false)} />}
     </div>

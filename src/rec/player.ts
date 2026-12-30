@@ -28,11 +28,20 @@ class Player {
     a.onpause = () => { if (!a.ended) this.set({ playing: false }) }
     return a
   }
-  async load(id: Id) {
-    if (this.snap.id === id && this.parts.length) return
+  private loading: { id: Id; done: Promise<void> } | null = null
+  /** 同じ録音の読み込みが重なっても1回にまとめる（再生の開始と画面の表示が、同時に呼ぶことがある） */
+  load(id: Id): Promise<void> {
+    if (this.loading?.id === id) return this.loading.done
+    if (this.snap.id === id && this.parts.length) return Promise.resolve()
+    const done = this.read(id).finally(() => { if (this.loading?.done === done) this.loading = null })
+    this.loading = { id, done }
+    return done
+  }
+  private async read(id: Id) {
     this.stop()
-    const rec = await db.recordings.get(id)
-    this.parts = (await db.parts.where('recordingId').equals(id).sortBy('idx')).filter((p) => p.duration > 0)
+    const rec = await db.recordings.get(id), parts = (await db.parts.where('recordingId').equals(id).sortBy('idx')).filter((p) => p.duration > 0)
+    if (this.loading?.id !== id) return // 待つ間に別の録音へ移った
+    this.parts = parts
     this.set({ id, t: 0, duration: rec?.duration ?? 0, playing: false })
   }
   private async open(i: number, at: number) {
@@ -70,7 +79,7 @@ class Player {
     void a.play().catch(() => { this.unlocked = false })
   }
   /** 別の録音の途中から再生する。押した直後に再生の許可を取ってから読み込む */
-  start(id: Id, t: number) { this.unlock(); void this.load(id).then(() => this.play(t)) }
+  start(id: Id, t: number) { this.unlock(); void this.load(id).then(() => { if (this.snap.id === id) void this.play(t) }) }
   async play(from?: number) {
     this.unlock()
     this.wantPlay = true

@@ -7,15 +7,15 @@ import { db, uid, type Id, type Ref } from './schema'
 import { subtree } from './ops'
 
 export const KEEP_DAYS = 30
-type TableName = 'pages' | 'recordings' | 'parts' | 'utterances' | 'marks' | 'nodes' | 'segments' | 'mentions' | 'files' | 'refs' | 'docs' | 'concepts' | 'edges' | 'highlights'
+type TableName = 'pages' | 'recordings' | 'parts' | 'utterances' | 'marks' | 'nodes' | 'segments' | 'mentions' | 'files' | 'refs' | 'docs' | 'concepts' | 'edges' | 'highlights' | 'evolutions' | 'reviews'
 type Row = { id: string }
 export interface TrashItem {
-  id: Id; kind: '録音' | 'テーマ' | '文献' | '資料' | '用語' | '論点' | 'メモ' | '線'; title: string; at: number
+  id: Id; kind: '録音' | 'テーマ' | '文献' | '資料' | '用語' | '論点' | 'メモ' | '線' | '比較表'; title: string; at: number
   rows: Partial<Record<TableName, Row[]>>
   /** 消したときに外したつながり（元の値）。戻すときに付け直す */
   links: { table: TableName | 'rules' | 'terms'; id: Id; field: string; value: unknown }[]
 }
-const TABLES = () => [db.trash, db.pages, db.recordings, db.parts, db.utterances, db.marks, db.nodes, db.segments, db.mentions, db.files, db.refs, db.docs, db.concepts, db.edges, db.highlights, db.rules, db.terms, db.chunks, db.bin]
+const TABLES = () => [db.trash, db.pages, db.recordings, db.parts, db.utterances, db.marks, db.nodes, db.segments, db.mentions, db.files, db.refs, db.docs, db.concepts, db.edges, db.highlights, db.evolutions, db.reviews, db.rules, db.terms, db.chunks, db.bin]
 
 async function move(kind: TrashItem['kind'], title: string, rows: TrashItem['rows'], links: TrashItem['links'] = []): Promise<Id> {
   const item: TrashItem = { id: uid(), kind, title: title || '（題名なし）', at: Date.now(), rows, links }
@@ -42,9 +42,9 @@ export async function trashPage(id: Id): Promise<Id> {
     const all = await db.pages.toArray(), ids = subtree(all, id), page = all.find((p) => p.id === id)
     if (!page) throw new Error('ページが見つかりません')
     const links: TrashItem['links'] = []
-    for (const t of ['recordings', 'docs', 'nodes', 'rules', 'terms'] as const) for (const r of (await db.table(t).toArray()) as { id: Id; pageId: Id | null }[]) if (r.pageId && ids.includes(r.pageId)) { links.push({ table: t, id: r.id, field: 'pageId', value: r.pageId }); await db.table(t).update(r.id, { pageId: null }) }
+    for (const t of ['recordings', 'docs', 'nodes', 'rules', 'terms', 'reviews'] as const) for (const r of (await db.table(t).toArray()) as { id: Id; pageId: Id | null }[]) if (r.pageId && ids.includes(r.pageId)) { links.push({ table: t, id: r.id, field: 'pageId', value: r.pageId }); await db.table(t).update(r.id, { pageId: null }) }
     for (const r of await db.refs.where('pageIds').anyOf(ids).distinct().toArray()) { links.push({ table: 'refs', id: r.id, field: 'pageIds', value: r.pageIds }); await db.refs.update(r.id, { pageIds: r.pageIds.filter((p) => !ids.includes(p)) }) }
-    return move('テーマ', page.title, { pages: all.filter((p) => ids.includes(p.id)), mentions: await db.mentions.where('targetId').anyOf(ids).toArray() }, links)
+    return move('テーマ', page.title, { pages: all.filter((p) => ids.includes(p.id)), evolutions: (await db.evolutions.bulkGet(ids)).filter((e) => !!e), mentions: await db.mentions.where('targetId').anyOf(ids).toArray() }, links)
   })
 }
 export async function trashRef(id: Id): Promise<Id> {
@@ -58,6 +58,7 @@ export async function trashRef(id: Id): Promise<Id> {
   })
 }
 export const trashDoc = (id: Id) => db.transaction('rw', TABLES(), async () => { const d = (await db.docs.get(id))!; return move('資料', d.title, { docs: [d] }) })
+export const trashReview = (id: Id) => db.transaction('rw', TABLES(), async () => { const r = (await db.reviews.get(id))!; return move('比較表', r.title, { reviews: [r] }) })
 export const trashMark = (id: Id) => db.transaction('rw', TABLES(), async () => { const m = (await db.marks.get(id))!; return move('メモ', m.text || m.label, { marks: [m], files: m.fileId ? (await db.files.bulkGet([m.fileId])).filter((f) => !!f) : [] }) })
 export const trashNode = (id: Id) => db.transaction('rw', TABLES(), async () => {
   const n = (await db.nodes.get(id))!, links: TrashItem['links'] = []

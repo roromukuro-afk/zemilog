@@ -5,6 +5,7 @@ import { getSettings } from '../db/settings'
 import { cite } from '../lib/bib'
 import { fmtDate, fmtDur, fmtTime, stripFillers } from '../lib/text'
 import { NODE_TYPES } from './analyze'
+import { flowMarkdown } from './evolve'
 import { askJson, llmReady, obj, str } from './llm'
 
 export const TEMPLATES = {
@@ -32,7 +33,7 @@ export async function transcriptMarkdown(rec: Recording, o: { fillers?: boolean 
 }
 const markLine = (m: Mark) => `> ${fmtTime(m.t)} ${m.kind === 'bookmark' ? `しおり: ${m.label}` : m.kind === 'photo' ? '写真' : 'メモ'}${m.text ? ` ${m.text}` : ''}`
 
-interface Bundle { recs: Recording[]; nodes: DNode[]; marks: Mark[]; refs: Ref[]; theme: string; about: string }
+interface Bundle { flow: string; recs: Recording[]; nodes: DNode[]; marks: Mark[]; refs: Ref[]; theme: string; about: string }
 async function gather(scope: { recordingId?: Id; pageId?: Id | null }): Promise<Bundle> {
   const pages = await db.pages.toArray()
   let recs: Recording[], ids: Id[] = []
@@ -46,7 +47,8 @@ async function gather(scope: { recordingId?: Id; pageId?: Id | null }): Promise<
   const all = await db.refs.toArray()
   const refs = scope.recordingId ? all.filter((r) => used.has(r.id)) : all.filter((r) => used.has(r.id) || r.pageIds.some((p) => ids.includes(p)))
   const path = ancestors(pages, pageId)
-  return { recs, nodes, marks, refs, theme: path.map((p) => p.title).join(' > ') || '未分類', about: path.map((p) => p.body).filter(Boolean).join('\n').slice(0, 3000) }
+  const ev = !scope.recordingId && pageId ? await db.evolutions.get(pageId) : undefined
+  return { flow: ev ? flowMarkdown(ev, recs) : '', recs, nodes, marks, refs, theme: path.map((p) => p.title).join(' > ') || '未分類', about: path.map((p) => p.body).filter(Boolean).join('\n').slice(0, 3000) }
 }
 const tree = (nodes: DNode[], parent: Id | null, depth = 0): string =>
   nodes.filter((n) => n.parentId === parent).map((n) => `${'  '.repeat(depth)}- ${n.type === 'issue' ? '' : `［${NODE_TYPES[n.type]}］`}${n.text}\n${tree(nodes, n.id, depth + 1)}`).join('')
@@ -71,7 +73,7 @@ export function assembleDoc(t: TemplateId, b: Bundle): { title: string; body: st
   const decided = sec('決定事項', list(pick('decision'))), open = sec('未解決の点', list([...pick('open'), ...pick('question').filter((n) => !b.nodes.some((c) => c.parentId === n.id && c.type === 'answer'))]))
   if (t === 'minutes') return { title: `議事録: ${label}`, body: head + sec('要旨', summary) + decided + todo + sec('議論の内容', issues) + open + memos + refs }
   if (t === 'resume') return { title: `レジュメ: ${label}`, body: head + sec('背景', b.about || summary) + sec('問い', list(pick('issue'), (n) => n.text)) + sec('主な議論', issues) + sec('現時点の答え', list(pick('decision'), (n) => n.text)) + open.replace('未解決の点', '残る課題') + refs }
-  if (t === 'note') return { title: `研究ノート: ${label}`, body: head + sec('これまでの経過', b.recs.map((r) => `### ${fmtDate(r.createdAt)} ${r.title}\n\n${r.summary ? r.summary + '\n\n' : ''}${roots(r.id).map((n) => `- ${n.text}\n${tree(b.nodes, n.id, 1)}`).join('')}`).join('\n\n')) + decided + open + todo + refs }
+  if (t === 'note') return { title: `研究ノート: ${label}`, body: head + (b.flow ? b.flow + '\n\n' : '') + sec('これまでの経過', b.recs.map((r) => `### ${fmtDate(r.createdAt)} ${r.title}\n\n${r.summary ? r.summary + '\n\n' : ''}${roots(r.id).map((n) => `- ${n.text}\n${tree(b.nodes, n.id, 1)}`).join('')}`).join('\n\n')) + decided + open + todo + refs }
   if (t === 'agenda') return { title: `次回の進行案: ${label}`, body: head + sec('前回のふり返り', summary || list(pick('decision'))) + todo.replace('宿題', '宿題の確認') + sec('議題', [...pick('open'), ...pick('issue')].map((n, i) => `${i + 1}. ${n.text}`).join('\n')) + refs.replace('参考文献', '事前に読む文献') }
   const slide = (h: string, xs: string[]) => { const out: string[] = []; for (let i = 0; i < xs.length; i += 5) out.push(`## ${h}${xs.length > 5 ? `（${i / 5 + 1}）` : ''}\n\n${xs.slice(i, i + 5).map((x) => `- ${x}`).join('\n')}\n\n`); return out.join('') }
   return {
@@ -96,7 +98,7 @@ export async function createDoc(t: TemplateId, scope: { recordingId?: Id; pageId
 <outline>
 ${tree(b.nodes, null) || '（未整理）'}
 </outline>
-
+${t === 'note' && b.flow ? `\n<evolution>\n${b.flow}\n</evolution>\n` : ''}
 <references>
 ${b.refs.map((x) => `- ${cite(x)}`).join('\n') || '（なし）'}
 </references>
