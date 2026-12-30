@@ -1,13 +1,18 @@
 /** 端末内モデルの取得と保管（Cache Storage）。一度取得すればオフラインで使える */
-export interface ModelFile { key: 'seg' | 'emb' | 'asr' | 'tokens'; path: string; size: number }
+export interface ModelFile { key: 'seg' | 'emb' | 'asr' | 'tokens' | 'odet' | 'orec' | 'odict'; path: string; size: number }
 export const MODELS: Record<ModelFile['key'], ModelFile> = {
   seg: { key: 'seg', path: 'csukuangfj/sherpa-onnx-pyannote-segmentation-3-0/resolve/main/model.int8.onnx', size: 1540506 },
   emb: { key: 'emb', path: 'csukuangfj/speaker-embedding-models/resolve/main/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx', size: 28281165 },
   asr: { key: 'asr', path: 'csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/model.int8.onnx', size: 239233841 },
   tokens: { key: 'tokens', path: 'csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/tokens.txt', size: 315894 },
+  odet: { key: 'odet', path: 'PaddlePaddle/PP-OCRv5_mobile_det_onnx/resolve/main/inference.onnx', size: 4826518 },
+  orec: { key: 'orec', path: 'PaddlePaddle/PP-OCRv5_mobile_rec_onnx/resolve/main/inference.onnx', size: 16534782 },
+  odict: { key: 'odict', path: 'PaddlePaddle/PP-OCRv5_mobile_rec_onnx/resolve/main/inference.yml', size: 148345 },
 }
 export const SPEAKER_SET = [MODELS.seg, MODELS.emb]
 export const FULL_SET = [MODELS.seg, MODELS.emb, MODELS.asr, MODELS.tokens]
+/** 文字の読み取り用 */
+export const OCR_SET = [MODELS.odet, MODELS.orec, MODELS.odict]
 const CACHE = 'zemilog-models-v1'
 const keyOf = (m: ModelFile) => `https://models.zemilog.local/${m.path}`
 

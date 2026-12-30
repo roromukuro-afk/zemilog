@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-const start = async (page: Page) => { await page.goto('/#/refs'); await expect.poll(() => page.evaluate(() => crossOriginIsolated).catch(() => false)).toBe(true) }
+const start = async (page: Page) => { await page.goto('/#/refs'); await page.evaluate(() => new Promise<void>((ok) => { const r = indexedDB.open('zemilog'); r.onsuccess = () => { const t = r.result.transaction('settings', 'readwrite'); t.objectStore('settings').put({ key: 'modelBase', value: 'http://localhost:5191' }); t.oncomplete = () => { r.result.close(); ok() } } })); await expect.poll(() => page.evaluate(() => crossOriginIsolated).catch(() => false)).toBe(true) }
 const add = async (page: Page, f: string) => { await page.goto('/#/refs'); await page.getByRole('button', { name: '文献・資料を追加' }).first().click(); await page.locator('.sheet input[type=file]').setInputFiles(`tests/fixtures/${f}`); await page.locator('main a.item[href*="#/file/"]').click() }
 
 test('PDF: 文字を選んで線を引き、メモを付け、一覧・文献・検索から戻れる', async ({ page }) => {
@@ -19,6 +19,11 @@ for (const [name, file] of [['板書写真', 'board.jpg'], ['スキャンPDF', '
   await page.getByRole('button', { name: '文字を読み取る' }).click(); await expect(page.getByText(/字を読み取りました/)).toBeVisible({ timeout: 45000 })
   if (file.endsWith('jpg')) { console.log('OCR>', (await page.getByLabel('読み取った文字').inputValue()).replace(/\n+/g, ' / ')); await page.screenshot({ path: 'shots/ocr.png', fullPage: true }) }
   await page.goto('/#/search'); await page.getByLabel('検索語').fill('二つの条件'); await expect(page.getByRole('heading', { name: '文献・資料ファイル' })).toBeVisible()
+})
+test('手書き風の板書: 傾いた行も、キーなしで端末内だけで読む', async ({ page }) => {
+  const out: string[] = []; page.on('request', (r) => { if (!/localhost|127\.0\.0\.1|^(blob|data):/.test(r.url())) out.push(r.url()) })
+  await start(page); await add(page, 'whiteboard.jpg'); await expect(page.getByRole('button', { name: 'AIで読み取る' })).toHaveCount(0); await page.getByRole('button', { name: '文字を読み取る' }).click(); await expect(page.getByText(/字を読み取りました/)).toBeVisible({ timeout: 45000 })
+  const t = await page.getByLabel('読み取った文字').inputValue(); console.log('OCR>', t.replace(/\n+/g, ' / ')); for (const w of ['自己決定を損なうか', '透明性を高めると効果は下がる', '選択の自由は残る', '質問紙の案を作る']) expect(t).toContain(w); expect(out).toEqual([]); await page.screenshot({ path: 'shots/wb.png' })
 })
 test('文献: 題名で探して、その場で登録できる', async ({ page }) => {
   const cors = { 'access-control-allow-origin': '*' }

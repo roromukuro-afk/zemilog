@@ -11,8 +11,8 @@ http.createServer((q, r) => {
   if (!f.startsWith(path.join(root, 'dist')) || !fs.existsSync(f)) { r.writeHead(404); return r.end() }
   r.writeHead(200, { 'content-type': mime[f.split('.').pop()] ?? 'application/octet-stream', 'cache-control': 'no-cache' }); fs.createReadStream(f).pipe(r)
 }).listen(5190)
-const find = (n, d = MODELS) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const f = path.join(d, e.name); if (e.isDirectory()) { const x = find(n, f); if (x) return x } else if (f.endsWith(n)) return f } }
-const local = (p) => p.includes('pyannote') ? find('segmentation-3-0/model.int8.onnx') : p.includes('campplus') ? find('zh_en_16k-common_advanced.onnx') : p.endsWith('tokens.txt') ? find('2024-07-17/tokens.txt') : find('2024-07-17/model.int8.onnx')
+const find = (n, d = MODELS) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const f = path.join(d, e.name); if (fs.statSync(f).isDirectory()) { const x = find(n, f); if (x) return x } else if (f.endsWith(n)) return f } }
+const local = (p) => p.includes('PP-OCRv5') ? find(p.includes('_det_') ? 'mobile_det/inference.onnx' : 'mobile_rec/inference.' + p.split('.').pop()) : p.includes('pyannote') ? find('segmentation-3-0/model.int8.onnx') : p.includes('campplus') ? find('zh_en_16k-common_advanced.onnx') : p.endsWith('tokens.txt') ? find('2024-07-17/tokens.txt') : find('2024-07-17/model.int8.onnx')
 http.createServer((q, r) => {
   r.setHeader('access-control-allow-origin', '*'); r.setHeader('access-control-allow-headers', '*')
   if (q.method === 'OPTIONS') return r.end()

@@ -37,7 +37,7 @@ self.addEventListener('fetch', (e) => {
     const hit = await c.match(e.request, { ignoreSearch: true })
     if (hit) return isolate(hit)
     const r = await fetch(e.request)
-    if (r.ok && r.status === 200 && /\/(assets|ort|pdfjs|fonts|ocr)\//.test(u.pathname)) await c.put(e.request, r.clone())
+    if (r.ok && r.status === 200 && /\/(assets|ort|pdfjs|fonts)\//.test(u.pathname)) await c.put(e.request, r.clone())
     return isolate(r)
   })())
 })

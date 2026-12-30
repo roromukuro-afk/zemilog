@@ -18,6 +18,7 @@ function call<T>(msg: object, tr: Transferable[] = [], progress?: Job['progress'
 }
 /** 並列処理で起動できない端末では、1スレッドに落として続ける */
 let single = false
+export const threadCount = () => self.crossOriginIsolated && !single ? Math.min(isIOS ? 2 : 4, Math.max(1, (navigator.hardwareConcurrency || 2) - 1)) : 1
 async function ensure() {
   if (w) return
   w = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })
@@ -30,7 +31,7 @@ async function ensure() {
     if (error) j.ng(new Error(error)); else j.ok(result)
   }
   w.onerror = (e) => stopEngine(new Error(e.message || '端末内エンジンが停止しました。端末のメモリが不足している可能性があります。'))
-  const threads = self.crossOriginIsolated && !single ? Math.min(isIOS ? 2 : 4, Math.max(1, (navigator.hardwareConcurrency || 2) - 1)) : 1
+  const threads = threadCount()
   try {
     await call({ op: 'init', wasm: new URL('ort/', document.baseURI).href, threads })
   } catch (e) {
@@ -41,6 +42,7 @@ async function ensure() {
     await ensure()
   }
 }
+export const engineBusy = () => jobs.size > 0
 export function stopEngine(err = new Error('停止しました')) {
   w?.terminate(); w = null
   for (const j of jobs.values()) j.ng(err)
