@@ -94,6 +94,7 @@ npx tsx scripts/engine-check.mts <モデルのフォルダー> <音声.wav>
 - 音声認識: [SenseVoiceSmall](https://huggingface.co/FunAudioLLM/SenseVoiceSmall)（FunASR Model License、出典の明記が必要）
 - 話者区間の検出: [pyannote/segmentation-3.0](https://huggingface.co/pyannote/segmentation-3.0)（MIT）
 - 声の特徴: [3D-Speaker CAM++](https://github.com/modelscope/3D-Speaker)（Apache-2.0）
+- 文字の読み取り: [PP-OCRv5](https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_rec_onnx)（Apache-2.0）
 
 PDFには [BIZ UDPGothic](https://github.com/googlefonts/morisawa-biz-ud-gothic)（SIL Open Font License 1.1）を埋め込みます。
 
