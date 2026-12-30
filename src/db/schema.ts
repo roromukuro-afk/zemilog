@@ -1,0 +1,111 @@
+import Dexie, { type EntityTable, type Table } from 'dexie'
+
+export type Id = string
+
+/** 研究テーマ。parentId で何段でも入れ子にできる */
+export interface Page {
+  id: Id; parentId: Id | null; title: string; color: number
+  status: 'active' | 'paused' | 'done'; body: string; order: number; createdAt: number; updatedAt: number
+}
+export interface Gap { start: number; end: number; reason: string }
+export interface Speaker { id: string; name?: string; memberId?: Id; color: number; seconds: number; centroid?: number[] }
+export type AsrState = 'none' | 'queued' | 'running' | 'done' | 'error'
+export interface Recording {
+  id: Id; pageId: Id | null; title: string; createdAt: number; duration: number
+  status: 'recording' | 'saved'; source: 'mic' | 'import'; participants: Id[]; speakerCount?: number
+  gaps: Gap[]; recovered?: boolean
+  asr: AsrState; asrEngine?: 'local' | 'gemini'; asrProgress?: number; asrStage?: string; asrError?: string
+  speakers: Speaker[]; summary?: string
+}
+/** 録音の実体。長時間でも壊れないよう約10分ごとに独立したファイルへ分ける */
+export interface Part {
+  id: Id; recordingId: Id; idx: number; offset: number; duration: number; mime: string; size: number
+  state: 'open' | 'closed'; blob?: Blob
+}
+/** 録音中に数秒ごとに書き込む断片。part が閉じると結合して消す */
+export interface Chunk { partId: Id; seq: number; recordingId: Id; data: ArrayBuffer }
+export interface Fix { at: number; wrong: string; right: string; reason: string }
+export interface Utterance {
+  id: Id; recordingId: Id; start: number; end: number; spk: string; text: string; raw: string
+  low: [number, number][]; edited?: boolean; fixes?: Fix[]; learned?: { wrong: string; right: string }[]
+  /** 指摘されたが「このままでよい」とした語 */
+  ok?: string[]
+}
+export type MarkKind = 'bookmark' | 'memo' | 'photo' | 'ref'
+export interface Mark {
+  id: Id; recordingId: Id; t: number; kind: MarkKind; label: string; text: string; fileId?: Id; refId?: Id; createdAt: number
+}
+export type RefType = 'article' | 'book' | 'web' | 'file'
+export interface Ref {
+  id: Id; pageIds: Id[]; type: RefType; title: string; authors: string[]; year: string; container: string
+  volume: string; issue: string; pages: string; publisher: string; doi: string; url: string; abstract: string
+  tags: string[]; status: 'unread' | 'reading' | 'read'; note: string; citeKey: string; fileIds: Id[]; createdAt: number; updatedAt: number
+}
+export interface FileRec { id: Id; name: string; mime: string; size: number; blob: Blob; text: string; createdAt: number }
+export type NodeType = 'issue' | 'claim' | 'evidence' | 'counter' | 'question' | 'answer' | 'decision' | 'open' | 'todo'
+/** 議論の構造（論点の木） */
+export interface DNode {
+  id: Id; recordingId: Id; pageId: Id | null; parentId: Id | null; type: NodeType; text: string; spk?: string
+  uttIds: Id[]; order: number; done?: boolean; origin: 'manual' | 'ai' | 'auto'
+}
+export type ConceptKind = 'concept' | 'method' | 'person' | 'work' | 'data'
+export interface Concept { id: Id; label: string; kind: ConceptKind; aliases: string[]; note: string; origin: 'manual' | 'ai' | 'auto'; createdAt: number }
+export interface Edge { id: Id; from: Id; to: Id; label: string; origin: 'manual' | 'ai' | 'auto'; weight: number }
+/** 概念がどの録音・文献・テーマに現れるか */
+export interface Mention { id: string; conceptId: Id; kind: 'recording' | 'ref' | 'page'; targetId: Id; uttIds: Id[]; count: number }
+export interface Rule { id: Id; wrong: string; right: string; pageId: Id | null; hits: number; enabled: boolean; createdAt: number }
+export interface Term { id: Id; term: string; note: string; pageId: Id | null; createdAt: number }
+export interface Member { id: Id; name: string; color: number; voice?: number[]; voiceSec: number; createdAt: number }
+export interface Doc { id: Id; pageId: Id | null; recordingId: Id | null; template: string; title: string; body: string; createdAt: number; updatedAt: number }
+export interface Setting { key: string; value: unknown }
+/** 文字起こしの途中経過。中断しても続きから再開できる */
+export interface Segment {
+  id: string; recordingId: Id; partId: Id; start: number; end: number
+  result: { utts: { start: number; end: number; k: number; text: string; low: [number, number][] }[]; centroids: (number[] | null)[]; seconds: number[] }
+}
+
+export class ZemiDB extends Dexie {
+  pages!: EntityTable<Page, 'id'>
+  recordings!: EntityTable<Recording, 'id'>
+  parts!: EntityTable<Part, 'id'>
+  chunks!: Table<Chunk, [string, number]>
+  utterances!: EntityTable<Utterance, 'id'>
+  marks!: EntityTable<Mark, 'id'>
+  refs!: EntityTable<Ref, 'id'>
+  files!: EntityTable<FileRec, 'id'>
+  nodes!: EntityTable<DNode, 'id'>
+  concepts!: EntityTable<Concept, 'id'>
+  edges!: EntityTable<Edge, 'id'>
+  mentions!: EntityTable<Mention, 'id'>
+  rules!: EntityTable<Rule, 'id'>
+  terms!: EntityTable<Term, 'id'>
+  members!: EntityTable<Member, 'id'>
+  docs!: EntityTable<Doc, 'id'>
+  settings!: EntityTable<Setting, 'key'>
+  segments!: EntityTable<Segment, 'id'>
+  constructor(name = 'zemilog') {
+    super(name)
+    this.version(1).stores({
+      pages: 'id, parentId, updatedAt',
+      recordings: 'id, pageId, createdAt, status, asr',
+      parts: 'id, recordingId, [recordingId+idx]',
+      chunks: '[partId+seq], recordingId',
+      utterances: 'id, recordingId, [recordingId+start]',
+      marks: 'id, recordingId, [recordingId+t], refId',
+      refs: 'id, *pageIds, type, updatedAt, doi',
+      files: 'id',
+      nodes: 'id, recordingId, pageId, parentId, type',
+      concepts: 'id, label',
+      edges: 'id, from, to',
+      mentions: 'id, conceptId, targetId',
+      rules: 'id, wrong',
+      terms: 'id, term',
+      members: 'id, name',
+      docs: 'id, pageId, recordingId, updatedAt',
+      settings: 'key',
+      segments: 'id, recordingId',
+    })
+  }
+}
+export const db = new ZemiDB()
+export const uid = () => crypto.randomUUID().replace(/-/g, '').slice(0, 20)

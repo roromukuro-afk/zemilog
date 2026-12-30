@@ -1,0 +1,62 @@
+/** 文章生成AIの共通窓口。JSON Schema どおりの結果だけを返す */
+import { getSettings, type Settings } from '../db/settings'
+import { generate, textOf } from './gemini'
+
+export class NoLLM extends Error { constructor() { super('AIが未設定です。設定画面で Claude か Gemini の APIキーを登録すると使えます。') } }
+export const llmReady = (s: Settings) => (s.llm === 'claude' && !!s.claudeKey) || (s.llm === 'gemini' && !!s.geminiKey)
+
+type Schema = Record<string, unknown>
+export const obj = (properties: Record<string, Schema>): Schema => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false })
+export const arr = (items: Schema): Schema => ({ type: 'array', items })
+export const str = (description?: string): Schema => ({ type: 'string', ...(description ? { description } : {}) })
+export const int = (description?: string): Schema => ({ type: 'integer', ...(description ? { description } : {}) })
+export const oneOf = (...e: string[]): Schema => ({ type: 'string', enum: e })
+
+export interface Ask { system: string; prompt: string; schema: Schema; signal?: AbortSignal; effort?: 'low' | 'medium' | 'high'; onText?: (chars: number) => void }
+
+export async function askJson<T>(q: Ask): Promise<T> {
+  const s = await getSettings()
+  if (!llmReady(s)) throw new NoLLM()
+  return s.llm === 'claude' ? askClaude<T>(s, q) : askGemini<T>(s, q)
+}
+
+async function askClaude<T>(s: Settings, q: Ask): Promise<T> {
+  const { default: Anthropic } = await import('@anthropic-ai/sdk')
+  // キーは利用者本人のもので、この端末から Anthropic へ直接送る
+  const client = new Anthropic({ apiKey: s.claudeKey, dangerouslyAllowBrowser: true, ...(import.meta.env.VITE_ANTHROPIC_BASE ? { baseURL: import.meta.env.VITE_ANTHROPIC_BASE } : {}) })
+  try {
+    const stream = client.beta.messages.stream({
+      model: s.claudeModel, max_tokens: 64000, system: q.system,
+      betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default',
+      output_config: { effort: q.effort ?? 'medium', format: { type: 'json_schema', schema: q.schema } },
+      messages: [{ role: 'user', content: q.prompt }],
+    }, { signal: q.signal })
+    stream.on('text', (_d, all) => q.onText?.(all.length))
+    const m = await stream.finalMessage()
+    if (m.stop_reason === 'refusal') throw new Error('AIがこの内容の処理を断りました。')
+    if (m.stop_reason === 'max_tokens') throw new Error('出力が長くなりすぎました。範囲を狭めてお試しください。')
+    if (m.stop_reason !== 'end_turn') throw new Error('AIの出力が途中で終わりました。もう一度お試しください。')
+    return JSON.parse(m.content.map((b) => (b.type === 'text' ? b.text : '')).join('')) as T
+  } catch (e) {
+    if (q.signal?.aborted) throw e
+    if (e instanceof Anthropic.AuthenticationError || e instanceof Anthropic.PermissionDeniedError) throw new Error('Claude の APIキーが正しくないか、権限がありません。')
+    if (e instanceof Anthropic.NotFoundError) throw new Error(`Claude のモデル「${s.claudeModel}」が見つかりません。`)
+    if (e instanceof Anthropic.RateLimitError) throw new Error('Claude の利用上限に達しました。時間をおいてお試しください。')
+    if (e instanceof Anthropic.APIConnectionError) throw new Error('Claude に接続できません。通信状況を確認してください。')
+    if (e instanceof Anthropic.APIError) throw new Error(`Claude のエラー: ${e.message}`)
+    throw e
+  }
+}
+async function askGemini<T>(s: Settings, q: Ask): Promise<T> {
+  const r = await generate(s.geminiKey, s.geminiModel, {
+    systemInstruction: { parts: [{ text: q.system }] },
+    contents: [{ role: 'user', parts: [{ text: q.prompt }] }],
+    generationConfig: { responseFormat: { text: { mimeType: 'APPLICATION_JSON', schema: q.schema } } },
+  }, q.signal)
+  if (r.promptFeedback?.blockReason) throw new Error('AIがこの内容の処理を断りました。')
+  const fin = r.candidates?.[0]?.finishReason
+  if (fin === 'MAX_TOKENS') throw new Error('出力が長くなりすぎました。範囲を狭めてお試しください。')
+  const t = textOf(r)
+  if (!t) throw new Error('AIから結果が返りませんでした。もう一度お試しください。')
+  return JSON.parse(t) as T
+}

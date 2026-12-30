@@ -1,0 +1,11 @@
+node_modules
+dist
+public/ort
+public/pdfjs
+test-results
+playwright-report
+.env*
+*.local
+shots
+zemilog.zip
+zemilog_screens.png

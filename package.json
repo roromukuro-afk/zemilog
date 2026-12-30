@@ -1,0 +1,48 @@
+{
+  "name": "zemilog",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "自主ゼミ専用の録音・文字起こし・知識整理Webアプリ",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "e2e": "playwright test"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
+    "d3-force": "^3.0.1",
+    "dexie": "^4.4.7",
+    "dexie-react-hooks": "^4.4.0",
+    "docx": "^9.22.0",
+    "dompurify": "^3.5.2",
+    "fflate": "^0.8.4",
+    "lucide-react": "^1.97.0",
+    "mammoth": "^1.13.1",
+    "marked": "^18.4.5",
+    "mediabunny": "^1.66.8",
+    "onnxruntime-web": "^1.31.1",
+    "pdfjs-dist": "^6.5.438",
+    "pptxgenjs": "4.0.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.63.0",
+    "@types/d3-force": "^3.0.10",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "fake-indexeddb": "^6.2.9",
+    "tsx": "^4.23.18",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  },
+  "overrides": {
+    "image-size": "^2.0.3"
+  }
+}

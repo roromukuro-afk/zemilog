@@ -1,0 +1,82 @@
+/** 資料ファイルの取り込み。PDF と Word は本文を抜き出して検索と知識のつながりに使う */
+import type { PDFDocumentProxy } from 'pdfjs-dist'
+import { db, uid, type Id } from '../db/schema'
+
+export const isPdf = (m: string, n = '') => m === 'application/pdf' || /\.pdf$/i.test(n)
+export const isDocx = (m: string, n = '') => m.includes('wordprocessingml') || /\.docx$/i.test(n)
+export const isImage = (m: string) => m.startsWith('image/')
+
+let pdfjs: Promise<typeof import('pdfjs-dist')> | null = null
+export async function openPdf(blob: Blob): Promise<PDFDocumentProxy> {
+  pdfjs ??= Promise.all([import('pdfjs-dist'), import('pdfjs-dist/build/pdf.worker.min.mjs?url')]).then(([lib, w]) => { lib.GlobalWorkerOptions.workerSrc = w.default; return lib })
+  const base = new URL('pdfjs/', document.baseURI).href
+  return (await pdfjs).getDocument({
+    data: new Uint8Array(await blob.arrayBuffer()), cMapUrl: `${base}cmaps/`, cMapPacked: true, standardFontDataUrl: `${base}standard_fonts/`, wasmUrl: `${base}wasm/`,
+    // 資料に埋め込まれたスクリプトは実行しない
+    isEvalSupported: false,
+  } as Parameters<(typeof import('pdfjs-dist'))['getDocument']>[0]).promise
+}
+export async function pdfText(blob: Blob, maxPages = 400): Promise<{ text: string; first: string; title: string; author: string; pages: number }> {
+  const doc = await openPdf(blob)
+  try {
+    const out: string[] = []
+    for (let i = 1; i <= Math.min(doc.numPages, maxPages); i++) {
+      const page = await doc.getPage(i)
+      const c = await page.getTextContent()
+      let s = ''
+      for (const it of c.items) if ('str' in it) s += it.str + (it.hasEOL ? '\n' : '')
+      out.push(s.replace(/([\u3040-\u9fff])\n(?=[\u3040-\u9fff])/g, '$1').replace(/-\n(?=[a-z])/g, ''))
+      page.cleanup()
+    }
+    const info = (await doc.getMetadata().catch(() => null))?.info as { Title?: string; Author?: string } | undefined
+    return { text: out.join('\n\n'), first: out.slice(0, 2).join('\n'), title: info?.Title ?? '', author: info?.Author ?? '', pages: doc.numPages }
+  } finally { void doc.loadingTask.destroy() }
+}
+export async function docxHtml(blob: Blob): Promise<string> {
+  const [{ default: mammoth }, { default: DOMPurify }] = await Promise.all([import('mammoth'), import('dompurify')])
+  return DOMPurify.sanitize((await mammoth.convertToHtml({ arrayBuffer: await blob.arrayBuffer() })).value)
+}
+/** スマホで撮った大きな写真は、板書が読める大きさまで縮めて容量を抑える */
+export async function shrinkImage(blob: Blob, max = 2400): Promise<Blob> {
+  if (blob.size < 900_000 && /jpeg|png|webp/.test(blob.type)) return blob
+  const bmp = await createImageBitmap(blob, { imageOrientation: 'from-image' }).catch(() => null)
+  if (!bmp) return blob
+  const k = Math.min(1, max / Math.max(bmp.width, bmp.height))
+  const c = document.createElement('canvas')
+  c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k)
+  c.getContext('2d')!.drawImage(bmp, 0, 0, c.width, c.height)
+  bmp.close()
+  return new Promise((r) => c.toBlob((b) => r(b && b.size < blob.size ? b : blob), 'image/jpeg', 0.85))
+}
+export interface Stored { id: Id; title: string; author: string; first: string; warning?: string }
+export async function storeFile(f: File | Blob, name = (f as File).name || 'ファイル'): Promise<Stored> {
+  let blob: Blob = f, text = '', first = '', title = '', author = '', warning: string | undefined
+  try {
+    if (isPdf(f.type, name)) { const r = await pdfText(f); text = r.text; first = r.first; title = r.title; author = r.author; if (r.text.trim().length < 20) warning = 'このPDFには文字情報がないため、本文検索はできません' }
+    else if (isDocx(f.type, name)) {
+      const { default: mammoth } = await import('mammoth')
+      text = (await mammoth.extractRawText({ arrayBuffer: await f.arrayBuffer() })).value; first = text.slice(0, 3000)
+    } else if (isImage(f.type)) blob = await shrinkImage(f)
+    else if (/^text\//.test(f.type) || /\.(md|txt|csv|tex|bib)$/i.test(name)) { text = await f.text(); first = text.slice(0, 3000) }
+    else if (/\.doc$/i.test(name)) warning = '旧形式の Word（.doc）は保存のみ対応です。本文検索と表示には .docx で保存し直してください'
+  } catch (e) { console.warn(e); warning = 'ファイルは保存しましたが、本文を読み取れませんでした' }
+  const id = uid()
+  await db.files.add({ id, name, mime: blob.type || (isPdf('', name) ? 'application/pdf' : f.type), size: blob.size, blob: new Blob([await blob.arrayBuffer()], { type: blob.type }), text: text.slice(0, 1_500_000), createdAt: Date.now() })
+  return { id, title: goodTitle(title) ? title : '', author, first, warning }
+}
+const goodTitle = (t: string) => t.trim().length > 5 && !/^(untitled|microsoft word|.*\.(docx?|pdf|tex|dvi|indd))/i.test(t.trim())
+
+export function saveAs(blob: Blob, name: string) {
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob); a.download = name.replace(/[\\/:*?"<>|\n]/g, '_')
+  document.body.append(a); a.click(); a.remove()
+  setTimeout(() => URL.revokeObjectURL(a.href), 60_000)
+}
+/** 共有シートが使える端末では共有、なければ保存 */
+export async function shareOrSave(blob: Blob, name: string) {
+  const file = new File([blob], name.replace(/[\\/:*?"<>|\n]/g, '_'), { type: blob.type })
+  if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: name }); return } catch (e) { if ((e as DOMException).name === 'AbortError') return }
+  }
+  saveAs(blob, name)
+}

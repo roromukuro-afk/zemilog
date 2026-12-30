@@ -1,0 +1,136 @@
+/** 文献情報の取得（DOI / arXiv / ISBN / URL）・BibTeX 入出力・引用表記 */
+import type { Ref, RefType } from '../db/schema'
+
+export type Meta = Partial<Omit<Ref, 'id' | 'pageIds' | 'fileIds'>>
+export const findDoi = (s: string) => /\b10\.\d{4,9}\/[^\s"'<>、。）)\]}]+/i.exec(s)?.[0].replace(/[.,;:]+$/, '') ?? ''
+export const findArxiv = (s: string) => /arxiv(?:\.org)?[:./\s]*(?:abs|pdf|html)?[/:\s]*(\d{4}\.\d{4,5})/i.exec(s)?.[1] ?? ''
+const isbn = (s: string) => { const m = /(?:97[89][-\s]?)?\d{1,5}[-\s]?\d+[-\s]?\d+[-\s]?[\dX]\b/i.exec(s)?.[0].replace(/[-\s]/g, ''); return m && (m.length === 13 || m.length === 10) ? m : '' }
+
+const strip = (s = '') => s.replace(/<[^>]+>/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim()
+const hasJa = (s: string) => /[\u3040-\u9fff]/.test(s)
+export const personName = (family = '', given = '') => (hasJa(family + given) ? `${family} ${given}`.trim() : [family, given].filter(Boolean).join(', '))
+
+interface Csl {
+  type?: string; title?: string | string[]; author?: { family?: string; given?: string; name?: string; literal?: string }[]; editor?: Csl['author']
+  issued?: { 'date-parts'?: (number | string)[][] }; published?: Csl['issued']; 'container-title'?: string | string[]
+  volume?: string; issue?: string; page?: string; publisher?: string; DOI?: string; URL?: string; abstract?: string
+}
+const one = (v?: string | string[]) => strip(Array.isArray(v) ? v[0] : v)
+export function fromCsl(m: Csl): Meta {
+  const people = (m.author?.length ? m.author : m.editor) ?? []
+  return {
+    type: /book|monograph/.test(m.type ?? '') && !/chapter/.test(m.type ?? '') ? 'book' : 'article',
+    title: one(m.title), authors: people.map((a) => a.literal ?? a.name ?? personName(a.family, a.given)).filter(Boolean),
+    year: String((m.issued ?? m.published)?.['date-parts']?.[0]?.[0] ?? ''), container: one(m['container-title']),
+    volume: m.volume ?? '', issue: m.issue ?? '', pages: m.page ?? '', publisher: m.publisher ?? '',
+    doi: m.DOI ?? '', url: m.DOI ? `https://doi.org/${m.DOI}` : m.URL ?? '', abstract: strip(m.abstract),
+  }
+}
+async function getJson(url: string, headers?: HeadersInit) {
+  const r = await fetch(url, { headers, signal: AbortSignal.timeout(15000) })
+  if (!r.ok) throw new Error(String(r.status))
+  return r.json()
+}
+/** 入力（DOI・arXiv・ISBN・URL）から書誌情報を探す。見つからなければ null */
+export async function lookup(input: string): Promise<Meta | null> {
+  const ax = findArxiv(input)
+  const doi = findDoi(input) || (ax ? `10.48550/arXiv.${ax}` : '')
+  if (doi) {
+    const tries = [
+      async () => fromCsl((await getJson(`https://api.crossref.org/works/${encodeURIComponent(doi)}`)).message),
+      async () => {
+        const a = (await getJson(`https://api.datacite.org/dois/${encodeURIComponent(doi)}`)).data.attributes
+        return {
+          type: 'article' as RefType, title: strip(a.titles?.[0]?.title), authors: (a.creators ?? []).map((c: { familyName?: string; givenName?: string; name: string }) => (c.familyName ? personName(c.familyName, c.givenName) : c.name)),
+          year: String(a.publicationYear ?? ''), container: ax ? `arXiv:${ax}` : a.container?.title ?? '', publisher: a.publisher?.name ?? a.publisher ?? '', doi, url: ax ? `https://arxiv.org/abs/${ax}` : `https://doi.org/${doi}`, abstract: strip(a.descriptions?.[0]?.description),
+        }
+      },
+      async () => fromCsl(await getJson(`https://doi.org/${doi}`, { accept: 'application/vnd.citationstyles.csl+json' })),
+    ]
+    if (ax) [tries[0], tries[1]] = [tries[1], tries[0]]
+    for (const t of tries) { try { const m = await t(); if (m.title) return m } catch { /* 次の提供元へ */ } }
+    return { doi, url: `https://doi.org/${doi}`, type: 'article' }
+  }
+  if (!/^https?:/.test(input)) {
+    const n = isbn(input)
+    if (n) {
+      try {
+        const b = (await getJson(`https://api.openbd.jp/v1/get?isbn=${n}`))?.[0]?.summary
+        if (b?.title) return { type: 'book', title: b.title, authors: String(b.author ?? '').split(/[／/]/).map((s: string) => s.replace(/(著|編|訳|監修).*$/, '').trim()).filter(Boolean), year: String(b.pubdate ?? '').slice(0, 4), publisher: b.publisher ?? '' }
+      } catch { /* 手入力へ */ }
+    }
+    return null
+  }
+  // 一般のページは CORS のため題名を取得できない。URL だけを確実に残す
+  const u = new URL(input)
+  return { type: 'web', url: input, title: decodeURIComponent(u.pathname.split('/').filter(Boolean).pop() ?? '').replace(/[-_]/g, ' ').replace(/\.\w+$/, '') || u.hostname, container: u.hostname }
+}
+
+// ---------- BibTeX ----------
+export function parseBibtex(src: string): Meta[] {
+  const out: Meta[] = []
+  const re = /@(\w+)\s*\{\s*([^,\s]+)\s*,/g
+  for (let m = re.exec(src); m; m = re.exec(src)) {
+    if (/^(comment|string|preamble)$/i.test(m[1])) continue
+    let i = re.lastIndex, depth = 1
+    const start = i
+    for (; i < src.length && depth; i++) { if (src[i] === '{') depth++; else if (src[i] === '}') depth-- }
+    const body = src.slice(start, i - 1)
+    re.lastIndex = i
+    const f: Record<string, string> = {}
+    for (let p = 0; p < body.length;) {
+      const k = /^[\s,]*([\w-]+)\s*=\s*/.exec(body.slice(p))
+      if (!k) break
+      p += k[0].length
+      let v = ''
+      if (body[p] === '{' || body[p] === '"') {
+        const q = body[p] === '"'
+        let d = 0, e = p + 1
+        for (; e < body.length; e++) { if (body[e] === '{') d++; else if (body[e] === '}') { if (!q && !d) break; d-- } else if (q && body[e] === '"' && !d) break }
+        v = body.slice(p + 1, e); p = e + 1
+      } else { v = /^[^,]*/.exec(body.slice(p))![0]; p += v.length }
+      f[k[1].toLowerCase()] = v.replace(/[{}]/g, '').replace(/\\&/g, '&').replace(/\s+/g, ' ').trim()
+    }
+    out.push({
+      type: /book|thesis/i.test(m[1]) && !/inbook|incollection/i.test(m[1]) ? 'book' : /online|misc/i.test(m[1]) && f.url && !f.doi ? 'web' : 'article',
+      citeKey: m[2], title: f.title ?? '', authors: (f.author ?? f.editor ?? '').split(/\s+and\s+/).map((s) => s.trim()).filter(Boolean),
+      year: (f.year ?? f.date ?? '').slice(0, 4), container: f.journal ?? f.journaltitle ?? f.booktitle ?? '', volume: f.volume ?? '', issue: f.number ?? f.issue ?? '',
+      pages: (f.pages ?? '').replace('--', '-'), publisher: f.publisher ?? f.school ?? '', doi: findDoi(f.doi ?? ''), url: f.url ?? (f.doi ? `https://doi.org/${findDoi(f.doi)}` : ''),
+      abstract: f.abstract ?? '', tags: (f.keywords ?? '').split(/[,;、]/).map((s) => s.trim()).filter(Boolean), note: f.note ?? '',
+    })
+  }
+  return out
+}
+export function citeKey(r: Pick<Ref, 'authors' | 'year' | 'title'>, taken: string[] = []) {
+  const fam = (r.authors[0] ?? r.title ?? 'ref').split(/[,\s]/)[0].replace(/[^\p{L}\p{N}]/gu, '') || 'ref'
+  const base = `${fam}${r.year}`
+  for (let i = 0; ; i++) { const k = base + (i ? String.fromCharCode(96 + i) : ''); if (!taken.includes(k)) return k }
+}
+export function toBibtex(refs: Ref[]) {
+  const keys: string[] = []
+  return refs.map((r) => {
+    const key = r.citeKey && !keys.includes(r.citeKey) ? r.citeKey : citeKey(r, keys)
+    keys.push(key)
+    const f: [string, string][] = [['title', r.title], ['author', r.authors.join(' and ')], ['year', r.year], [r.type === 'article' ? 'journal' : 'howpublished', r.container], ['volume', r.volume], ['number', r.issue], ['pages', r.pages.replace(/^(\w+)[-–](\w+)$/, '$1--$2')], ['publisher', r.publisher], ['doi', r.doi], ['url', r.url], ['abstract', r.abstract], ['keywords', r.tags.join(', ')], ['note', r.note]]
+    return `@${{ article: 'article', book: 'book', web: 'online', file: 'misc' }[r.type]}{${key},\n${f.filter(([, v]) => v).map(([k, v]) => `  ${k} = {${v.replace(/[{}]/g, '')}}`).join(',\n')}\n}`
+  }).join('\n\n')
+}
+/** 参考文献の一覧に載せる表記（和文は「著者（年）「題」『誌』」、欧文は APA に準拠） */
+export function cite(r: Ref): string {
+  const ja = hasJa(r.title)
+  const vol = r.volume ? `${r.volume}${r.issue ? `(${r.issue})` : ''}` : ''
+  const link = r.doi ? `https://doi.org/${r.doi}` : r.url
+  if (ja) {
+    const t = r.type === 'book' ? `『${r.title}』` : `「${r.title}」`
+    return [`${r.authors.join('・') || '著者不明'}（${r.year || 'n.d.'}）${t}${r.container ? `『${r.container}』` : ''}${vol}`, r.pages && `pp. ${r.pages}`, r.publisher && r.type === 'book' && r.publisher, link].filter(Boolean).join('、') + '。'
+  }
+  const initials = (n: string) => { const [f, g] = n.split(/,\s*/); return g ? `${f}, ${g.split(/[\s.]+/).filter(Boolean).map((x) => x[0] + '.').join(' ')}` : n }
+  const a = r.authors.map(initials)
+  const who = a.length > 20 ? `${a.slice(0, 19).join(', ')}, … ${a.at(-1)}` : a.length > 1 ? `${a.slice(0, -1).join(', ')}, & ${a.at(-1)}` : a[0] ?? ''
+  return [`${who}${who && !who.endsWith('.') ? '.' : ''} (${r.year || 'n.d.'}). ${r.title}.`.trim(), r.container && `${r.container}${vol ? `, ${vol}` : ''}${r.pages ? `, ${r.pages}` : ''}.`, r.type === 'book' && r.publisher && `${r.publisher}.`, link].filter(Boolean).join(' ')
+}
+export const shortCite = (r: Ref) => {
+  const f = r.authors.map((a) => a.split(/[,\s]/)[0])
+  const ja = hasJa(r.title)
+  return `${f.length > 2 ? `${f[0]}${ja ? 'ほか' : ' et al.'}` : f.join(ja ? '・' : ' & ') || r.title.slice(0, 16)}${r.year ? ` ${r.year}` : ''}`
+}

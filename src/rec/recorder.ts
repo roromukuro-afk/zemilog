@@ -1,0 +1,341 @@
+/**
+ * 録音の本体。長時間・画面オフ・異常終了を前提に作る。
+ *  - 4秒ごとの断片をその場で IndexedDB に書く（落ちても直前まで残る）
+ *  - 約10分ごと、できるだけ静かな瞬間に独立したファイルへ切り替える
+ *  - マイクが止まった区間は必ず検出して記録し、戻ったら自動で録音を再開する
+ */
+import { db, uid, type Gap, type Id, type Part } from '../db/schema'
+import { newRecording } from '../db/ops'
+import { getSettings } from '../db/settings'
+import { makeSeekable } from '../lib/media'
+
+const TIMESLICE = 4000
+export const PART_SEC = 600
+const LOCK = 'zemilog-recording'
+
+export type RecState = 'idle' | 'starting' | 'recording' | 'paused' | 'stopping'
+export interface RecSnapshot {
+  state: RecState; id: Id | null; interrupted: string | null; silent: boolean; gaps: Gap[]; bytes: number; wake: boolean; lastGap: Gap | null; error: string | null
+}
+interface Live { part: Part; mr: MediaRecorder; seq: number; writes: Promise<unknown>; done: Promise<void>; startedAt: number }
+
+export const pickMime = () => {
+  const ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+  const list = ios ? ['audio/mp4', 'audio/webm;codecs=opus'] : ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus']
+  return list.find((m) => MediaRecorder.isTypeSupported(m)) ?? ''
+}
+
+class Recorder {
+  private snap: RecSnapshot = { state: 'idle', id: null, interrupted: null, silent: false, gaps: [], bytes: 0, wake: false, lastGap: null, error: null }
+  private subs = new Set<() => void>()
+  private stream: MediaStream | null = null
+  private live: Live | null = null
+  private ctx: AudioContext | null = null
+  private analyser: AnalyserNode | null = null
+  private buf = new Float32Array(1024)
+  private acc = 0
+  private mark = 0
+  private idx = 0
+  private gapStart: { at: number; reason: string } | null = null
+  private lastData = 0
+  private quietSince = 0
+  private wakeLock: WakeLockSentinel | null = null
+  private release: (() => void) | null = null
+  private timer: ReturnType<typeof setInterval> | undefined
+  private opts = { bitrate: 48000, near: false }
+  private busy = false
+
+  subscribe = (f: () => void) => { this.subs.add(f); return () => { this.subs.delete(f) } }
+  getSnapshot = () => this.snap
+  private set(p: Partial<RecSnapshot>) { this.snap = { ...this.snap, ...p }; this.subs.forEach((f) => f()) }
+
+  /** 録音の時間軸（一時停止中は進まない） */
+  elapsed() { return this.acc + (this.snap.state === 'recording' || this.snap.state === 'starting' && this.mark ? (performance.now() - this.mark) / 1000 : 0) }
+  /** 0〜1 の音量。波形表示と無音検知に使う */
+  level() {
+    if (!this.analyser) return 0
+    this.analyser.getFloatTimeDomainData(this.buf)
+    let s = 0
+    for (const v of this.buf) s += v * v
+    return Math.sqrt(s / this.buf.length)
+  }
+
+  async start(o: { pageId: Id | null; title: string; participants: Id[]; speakerCount?: number }): Promise<Id> {
+    if (this.snap.state !== 'idle') throw new Error('すでに録音中です')
+    this.set({ state: 'starting', error: null, gaps: [], lastGap: null, interrupted: null, bytes: 0, silent: false })
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error('このブラウザーでは録音できません。https で開いているか確認してください。')
+      const st = await getSettings()
+      this.opts = { bitrate: st.bitrate, near: st.micMode === 'near' }
+      navigator.storage?.persist?.().catch(() => {})
+      await this.openMic()
+      const rec = newRecording({ ...o, status: 'recording', source: 'mic' })
+      await db.recordings.add(rec)
+      this.acc = 0; this.idx = 0; this.gapStart = null; this.mark = performance.now(); this.lastData = Date.now()
+      this.set({ state: 'recording', id: rec.id })
+      await this.openPart()
+      this.hold()
+      await this.lockScreen()
+      document.addEventListener('visibilitychange', this.onVisible)
+      addEventListener('pageshow', this.onVisible)
+      addEventListener('beforeunload', this.onUnload)
+      this.timer = setInterval(this.tick, 1000)
+      this.mediaSession(o.title)
+      return rec.id
+    } catch (e) {
+      this.cleanup()
+      this.set({ state: 'idle', id: null, error: micError(e) })
+      throw new Error(micError(e))
+    }
+  }
+
+  async pause() {
+    if (this.snap.state !== 'recording') return
+    this.acc = this.elapsed()
+    this.endGap()
+    this.set({ state: 'paused' })
+    // 再開後のずれを防ぐため、一時停止ごとに区間を閉じる
+    await this.closePart()
+    await this.persist()
+  }
+  async resume() {
+    if (this.snap.state !== 'paused') return
+    if (!this.micAlive()) await this.openMic()
+    this.mark = performance.now(); this.lastData = Date.now()
+    this.set({ state: 'recording' })
+    await this.openPart()
+    await this.lockScreen()
+  }
+  async stop(): Promise<Id | null> {
+    const id = this.snap.id
+    if (!id || this.snap.state === 'stopping') return id
+    this.acc = this.elapsed()
+    this.endGap()
+    this.set({ state: 'stopping' })
+    clearInterval(this.timer)
+    await this.closePart()
+    await finalizeRecording(id, this.snap.gaps)
+    this.cleanup()
+    this.set({ state: 'idle', id: null, interrupted: null })
+    return id
+  }
+  dismissGap() { this.set({ lastGap: null }) }
+
+  // ---- マイク ----
+  private micAlive() { const t = this.stream?.getAudioTracks()[0]; return !!t && t.readyState === 'live' }
+  private async openMic() {
+    this.stream?.getTracks().forEach((t) => { t.onended = t.onmute = t.onunmute = null; t.stop() })
+    const near = this.opts.near
+    this.stream = await navigator.mediaDevices.getUserMedia({
+      // 会議室では遠くの声が削られないよう、通話向けの処理を切る
+      audio: { channelCount: 1, echoCancellation: near, noiseSuppression: near, autoGainControl: true },
+    })
+    const t = this.stream.getAudioTracks()[0]
+    t.onmute = () => this.beginGap('マイクが他のアプリや画面ロックで停止')
+    t.onunmute = () => { void this.recover() }
+    t.onended = () => { this.beginGap('マイクが切断'); void this.recover() }
+    if (t.muted) this.beginGap('マイクが停止中')
+    try {
+      await this.ctx?.close().catch(() => {})
+      this.ctx = new AudioContext()
+      this.analyser = this.ctx.createAnalyser()
+      this.analyser.fftSize = 2048
+      this.ctx.createMediaStreamSource(this.stream).connect(this.analyser)
+      void this.ctx.resume()
+    } catch { this.analyser = null }
+  }
+
+  // ---- 区間 ----
+  private async openPart() {
+    const id = this.snap.id!
+    const mime = pickMime()
+    const part: Part = { id: uid(), recordingId: id, idx: this.idx++, offset: this.elapsed(), duration: 0, mime, size: 0, state: 'open' }
+    const mr = new MediaRecorder(this.stream!, { ...(mime ? { mimeType: mime } : {}), audioBitsPerSecond: this.opts.bitrate })
+    part.mime = mr.mimeType || mime
+    await db.parts.add(part)
+    let finish!: () => void
+    const live: Live = { part, mr, seq: 0, writes: Promise.resolve(), done: new Promise((r) => { finish = r }), startedAt: this.elapsed() }
+    mr.ondataavailable = (e) => {
+      this.lastData = Date.now()
+      if (!e.data.size) return
+      const seq = live.seq++
+      live.writes = live.writes.then(async () => {
+        await db.chunks.put({ partId: part.id, seq, recordingId: id, data: await e.data.arrayBuffer() })
+        this.set({ bytes: this.snap.bytes + e.data.size })
+      }).catch((err) => this.storageFailed(err))
+      // タイマーが間引かれる背景中でも、データ到着を合図に切り替えと保存を進める
+      void this.maintain()
+    }
+    mr.onstop = () => { void live.writes.finally(finish) }
+    mr.onerror = () => { this.beginGap('録音エラー'); void this.recover() }
+    mr.start(TIMESLICE)
+    this.live = live
+  }
+  private async closePart(live = this.live) {
+    if (!live) return
+    if (this.live === live) this.live = null
+    if (live.mr.state !== 'inactive') live.mr.stop()
+    else void live.writes
+    await Promise.race([live.done, new Promise((r) => setTimeout(r, 5000))])
+    await finalizePart(live.part.id)
+  }
+  /** 新しい区間を先に始めてから古い区間を閉じ、継ぎ目を作らない */
+  private async rotate() {
+    const old = this.live
+    try { await this.openPart() } catch (e) { this.live = old; console.warn('区間の切り替えに失敗', e); return }
+    if (old) void this.closePart(old)
+    await this.persist()
+  }
+  private maintain = async () => {
+    if (this.busy || this.snap.state !== 'recording' || !this.live) return
+    const len = this.elapsed() - this.live.startedAt
+    if (len < PART_SEC || (len < PART_SEC + 25 && this.level() > 0.012)) return
+    this.busy = true
+    try { await this.rotate() } finally { this.busy = false }
+  }
+
+  // ---- 中断の検出と復帰 ----
+  private beginGap(reason: string) {
+    if (this.gapStart || this.snap.state !== 'recording') return
+    this.gapStart = { at: this.elapsed(), reason }
+    this.set({ interrupted: reason })
+  }
+  private endGap() {
+    const g = this.gapStart
+    this.gapStart = null
+    if (!g) { if (this.snap.interrupted) this.set({ interrupted: null }); return }
+    const gap = { start: g.at, end: this.elapsed(), reason: g.reason }
+    if (gap.end - gap.start > 1) { this.set({ gaps: [...this.snap.gaps, gap], lastGap: gap, interrupted: null }); void this.persist() }
+    else this.set({ interrupted: null })
+  }
+  private recover = async () => {
+    if (this.busy || this.snap.state !== 'recording') return
+    this.busy = true
+    try {
+      if (!this.micAlive()) {
+        try { await this.openMic() } catch { return } // 画面が戻ったときに再試行する
+      }
+      if (this.stream!.getAudioTracks()[0].muted) return
+      void this.ctx?.resume()
+      await this.rotate()
+      this.endGap()
+    } finally { this.busy = false }
+  }
+  private onVisible = () => {
+    if (document.visibilityState !== 'visible') return
+    void this.lockScreen()
+    void this.ctx?.resume()
+    if (this.snap.state !== 'recording') return
+    const idle = (Date.now() - this.lastData) / 1000
+    if (idle > 15 && !this.gapStart) {
+      this.gapStart = { at: Math.max(0, this.elapsed() - idle), reason: '画面ロック中に停止' }
+      this.set({ interrupted: '画面ロック中に停止' })
+    }
+    if (this.gapStart || !this.micAlive()) void this.recover()
+  }
+  private tick = () => {
+    if (this.snap.state !== 'recording') return
+    if (this.level() > 0.0006) this.quietSince = 0
+    else this.quietSince ||= Date.now()
+    const silent = !!this.analyser && this.ctx?.state === 'running' && !!this.quietSince && Date.now() - this.quietSince > 12000
+    if (silent !== this.snap.silent) this.set({ silent })
+    if (document.visibilityState === 'visible' && Date.now() - this.lastData > 15000) {
+      if (!this.gapStart) this.gapStart = { at: Math.max(0, this.elapsed() - 15), reason: '録音データが途切れました' }
+      void this.recover()
+    }
+    void this.maintain()
+  }
+
+  // ---- 画面・OS ----
+  private lockScreen = async () => {
+    if (this.wakeLock && !this.wakeLock.released) return
+    try {
+      this.wakeLock = await navigator.wakeLock.request('screen')
+      this.wakeLock.addEventListener('release', () => this.set({ wake: false }))
+      this.set({ wake: true })
+    } catch { this.set({ wake: false }) }
+  }
+  /** ロックを保持しているページは、ブラウザーの凍結対象から外れる */
+  private hold() { void navigator.locks?.request(LOCK, () => new Promise<void>((r) => { this.release = r })) }
+  private onUnload = (e: BeforeUnloadEvent) => { e.preventDefault() }
+  private mediaSession(title: string) {
+    if (!('mediaSession' in navigator)) return
+    navigator.mediaSession.metadata = new MediaMetadata({ title: `録音中: ${title || '自主ゼミ'}`, artist: 'ゼミログ' })
+  }
+  private async persist() { if (this.snap.id) await db.recordings.update(this.snap.id, { duration: this.elapsed(), gaps: this.snap.gaps }) }
+  private async storageFailed(e: unknown) {
+    console.error(e)
+    this.set({ error: '端末の空き容量が足りず、保存できませんでした。ここまでの録音は残っています。' })
+    if (this.snap.state === 'recording') await this.stop()
+  }
+  private cleanup() {
+    clearInterval(this.timer)
+    this.stream?.getTracks().forEach((t) => { t.onended = t.onmute = t.onunmute = null; t.stop() })
+    this.stream = null; this.live = null; this.analyser = null; this.mark = 0; this.acc = 0; this.quietSince = 0
+    void this.ctx?.close().catch(() => {}); this.ctx = null
+    void this.wakeLock?.release().catch(() => {}); this.wakeLock = null
+    this.release?.(); this.release = null
+    document.removeEventListener('visibilitychange', this.onVisible)
+    removeEventListener('pageshow', this.onVisible)
+    removeEventListener('beforeunload', this.onUnload)
+  }
+}
+export const recorder = new Recorder()
+
+/** 断片を1つの再生可能なファイルへまとめる */
+export async function finalizePart(partId: Id) {
+  const part = await db.parts.get(partId)
+  if (!part || part.state === 'closed') return
+  const chunks = (await db.chunks.where('[partId+seq]').between([partId, 0], [partId, Infinity]).toArray()).sort((a, b) => a.seq - b.seq)
+  if (!chunks.length) { await db.parts.delete(partId); return }
+  let blob = new Blob(chunks.map((c) => c.data), { type: part.mime.split(';')[0] || 'audio/webm' })
+  let duration = 0
+  try {
+    const r = await makeSeekable(blob)
+    blob = r.blob; duration = r.duration
+  } catch (e) {
+    console.warn('詰め直しに失敗したため元データのまま保存します', e)
+    duration = (chunks.length * TIMESLICE) / 1000
+  }
+  await db.transaction('rw', db.parts, db.chunks, async () => {
+    await db.parts.update(partId, { state: 'closed', blob, duration, size: blob.size, mime: blob.type })
+    await db.chunks.where('[partId+seq]').between([partId, 0], [partId, Infinity]).delete()
+  })
+}
+async function finalizeRecording(id: Id, gaps?: Gap[], recovered = false) {
+  for (const p of await db.parts.where('recordingId').equals(id).toArray()) await finalizePart(p.id)
+  const parts = await db.parts.where('recordingId').equals(id).sortBy('idx')
+  const duration = Math.max(0, ...parts.map((p) => p.offset + p.duration))
+  const auto = (await getSettings()).autoTranscribe
+  await db.recordings.update(id, { status: 'saved', duration, ...(gaps ? { gaps } : {}), ...(recovered ? { recovered } : {}), asr: parts.length && auto ? 'queued' : 'none' })
+}
+/** 前回の録音が異常終了していれば復旧する。別タブで録音中なら触らない */
+export async function recoverInterrupted(): Promise<number> {
+  const open = await db.recordings.where('status').equals('recording').toArray()
+  if (!open.length) return 0
+  const held = (await navigator.locks?.query())?.held?.some((l) => l.name === LOCK)
+  if (held) return 0
+  for (const r of open) await finalizeRecording(r.id, undefined, true)
+  return open.length
+}
+export async function importAudio(file: File, o: { pageId: Id | null; title?: string; participants?: Id[]; speakerCount?: number }): Promise<Id> {
+  const { probeDuration } = await import('../lib/media')
+  const duration = await probeDuration(file)
+  if (!duration) throw new Error('音声を読み取れませんでした')
+  const rec = newRecording({
+    pageId: o.pageId, title: o.title || file.name.replace(/\.[^.]+$/, ''), participants: o.participants ?? [], speakerCount: o.speakerCount,
+    source: 'import', duration, createdAt: file.lastModified || Date.now(), asr: (await getSettings()).autoTranscribe ? 'queued' : 'none',
+  })
+  await db.transaction('rw', db.recordings, db.parts, async () => {
+    await db.recordings.add(rec)
+    await db.parts.add({ id: uid(), recordingId: rec.id, idx: 0, offset: 0, duration, mime: file.type || 'audio/mp4', size: file.size, state: 'closed', blob: new Blob([file], { type: file.type }) })
+  })
+  return rec.id
+}
+function micError(e: unknown) {
+  const n = (e as DOMException)?.name
+  if (n === 'NotAllowedError') return 'マイクの使用が許可されていません。ブラウザーの設定でこのサイトのマイクを許可してください。'
+  if (n === 'NotFoundError') return 'マイクが見つかりません。'
+  if (n === 'NotReadableError') return 'マイクを他のアプリが使用中です。通話や録音アプリを終了してからやり直してください。'
+  return e instanceof Error ? e.message : '録音を開始できませんでした'
+}

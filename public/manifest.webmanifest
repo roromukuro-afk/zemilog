@@ -1,0 +1,11 @@
+{
+  "name": "ゼミログ", "short_name": "ゼミログ", "description": "自主ゼミの録音・文字起こし・論点整理・文献管理",
+  "lang": "ja", "start_url": "./", "scope": "./", "id": "./", "display": "standalone", "background_color": "#ffffff", "theme_color": "#ffffff",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [{ "name": "録音する", "url": "./#/rec", "icons": [{ "src": "icon-192.png", "sizes": "192x192" }] }],
+  "share_target": { "action": "./share", "method": "POST", "enctype": "multipart/form-data", "params": { "files": [{ "name": "audio", "accept": ["audio/*", "video/mp4", ".m4a", ".mp3", ".wav"] }] } }
+}
