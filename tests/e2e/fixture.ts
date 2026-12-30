@@ -21,5 +21,5 @@ export default async function make() {
   await db.marks.bulkAdd([{ id: 'm1', recordingId: r.id, t: 12, kind: 'memo', label: '', text: '年金の加入率の出典を確認', createdAt: 1 }, { id: 'm2', recordingId: r.id, t: 40, kind: 'bookmark', label: '重要', text: '', createdAt: 1 }])
   await db.refs.add(emptyRef({ id: 'ref1', title: 'Warning: You are about to be nudged', authors: ['Loewenstein, George', 'Bryce, Cindy'], year: '2015', container: 'Behavioral Science & Policy', doi: '10.1353/bsp.2015.0000', pageIds: [b], status: 'reading', tags: ['透明性'] }))
   void c
-  fs.writeFileSync(path.join(dir, 'fixture.zip'), Buffer.from(await (await exportBackup({ audio: true, files: true, voices: true })).arrayBuffer()))
+  fs.writeFileSync(path.join(dir, 'fixture.zip'), Buffer.from(await (await exportBackup({ audio: true, files: true, voices: true })).blobs[0].arrayBuffer()))
 }

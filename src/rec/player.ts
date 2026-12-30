@@ -69,6 +69,8 @@ class Player {
     a.src = SILENT; this.cur = -1
     void a.play().catch(() => { this.unlocked = false })
   }
+  /** 別の録音の途中から再生する。押した直後に再生の許可を取ってから読み込む */
+  start(id: Id, t: number) { this.unlock(); void this.load(id).then(() => this.play(t)) }
   async play(from?: number) {
     this.unlock()
     this.wantPlay = true

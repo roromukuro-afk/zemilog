@@ -4,12 +4,13 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import { fileBlob } from '../db/bin'
 import { db, type FileRec, type Ref } from '../db/schema'
-import { ancestors, deleteRef, emptyRef } from '../db/ops'
+import { ancestors, emptyRef } from '../db/ops'
+import { trashRef } from '../db/trash'
 import { linkRef } from '../ai/analyze'
 import { cite, citeKey, findArxiv, findDoi, lookup, parseBibtex, shortCite, toBibtex } from '../lib/bib'
 import { docxHtml, isDocx, isImage, isPdf, openPdf, shareOrSave, storeFile } from '../lib/files'
 import { fmtDate, fmtSize, fmtTime } from '../lib/text'
-import { Act, back, confirmDlg, errText, Field, go, Sheet, toast, useBlobUrl, useDraft } from './kit'
+import { Act, back, confirmDlg, errText, Field, go, Sheet, toast, undoToast, useBlobUrl, useDraft } from './kit'
 import { PagePicker } from './PageView'
 
 const STATUS = { unread: '未読', reading: '読書中', read: '読了' } as const
@@ -91,7 +92,7 @@ export function RefView({ id }: { id: string }) {
   const note = useDraft(r?.note ?? '', (note) => { void db.refs.update(id, { note, updatedAt: Date.now() }).then(() => linkRef(id)) })
   if (r === undefined) return <div className="app" />
   if (!r) return <div className="app"><p className="empty">この文献は削除されています。<a className="btn" href="#/refs">文献一覧へ</a></p></div>
-  const remove = async () => { if (await confirmDlg(`「${r.title}」を削除しますか？`, '添付ファイルとメモも消えます。', '削除')) { await deleteRef(id); go('refs', true) } }
+  const remove = async () => { if (await confirmDlg(`「${r.title}」を削除しますか？`, '添付ファイルとメモも一緒にごみ箱へ移します。30日間は元に戻せます。', '削除')) { undoToast('文献', await trashRef(id)); go('refs', true) } }
   return (
     <div className="app">
       <header className="top"><button className="ib" aria-label="戻る" onClick={() => back('refs')}><ChevronLeft size={24} /></button><span className="t" /><button className="ib" aria-label="書誌情報を編集" onClick={() => setEdit(true)}><Pencil size={20} /></button><button className="ib" aria-label="削除" onClick={remove}><Trash2 size={20} /></button></header>

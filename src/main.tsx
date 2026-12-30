@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client'
 import { App } from './App'
 import { kick } from './ai/transcribe'
+import { purgeExpired } from './db/trash'
 import { importAudio, recorder, recoverInterrupted } from './rec/recorder'
 import { errText, go, toast } from './ui/kit'
 import './ui/style.css'
@@ -12,6 +13,7 @@ async function boot() {
   if (n) toast(`前回途中で終わった録音${n}件を復旧しました`, undefined, 6000)
   await takeShared()
   void kick()
+  void purgeExpired().catch((e) => console.warn(e))
 }
 /** ボイスレコーダーなど他のアプリの「共有」から渡された音声を受け取る */
 async function takeShared() {

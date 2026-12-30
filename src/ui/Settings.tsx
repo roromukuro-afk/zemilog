@@ -1,15 +1,15 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { ChevronLeft, ChevronRight, Download, Plus, Trash2, Upload } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { exportBackup, importBackup } from '../db/backup'
+import { importBackup } from '../db/backup'
 import { db, uid, type Member, type Rule } from '../db/schema'
 import { setSetting, useSettings, type Settings as S } from '../db/settings'
 import { listModels } from '../ai/gemini'
 import { testSpeech, testText } from '../ai/selftest'
 import { applyRulesToAll, kick } from '../ai/transcribe'
 import { deleteModels, downloadModels, FULL_SET, modelReady, SPEAKER_SET } from '../engine/models'
-import { shareOrSave } from '../lib/files'
 import { fmtDate, fmtSize, fmtTime } from '../lib/text'
+import { BackupSheet } from './Backup'
 import { Busy, confirmDlg, errText, Field, promptDlg, Sheet, Switch, toast, useDraft, useTask } from './kit'
 
 const Row = ({ label, sub, children }: { label: string; sub?: string; children: React.ReactNode }) => <div className="row" style={{ minHeight: 52, borderBottom: '1px solid var(--line)', padding: '8px 0' }}><span className="grow">{label}{sub && <><br /><span className="tiny">{sub}</span></>}</span>{children}</div>
@@ -23,7 +23,7 @@ function Text({ k, label, type = 'text', placeholder }: { k: 'geminiKey' | 'clau
 export function Settings() {
   const s = useSettings(), t = useTask(), file = useRef<HTMLInputElement>(null)
   const [ready, setReady] = useState<{ full: boolean; spk: boolean } | null>(null), [dl, setDl] = useState<number | null>(null), [use, setUse] = useState<StorageEstimate & { persisted?: boolean } | null>(null), [exp, setExp] = useState(false), [models, setModels] = useState<string[]>([]), [said, setSaid] = useState<{ k: string; ok: boolean; text: string } | null>(null)
-  const counts = useLiveQuery(async () => ({ rules: await db.rules.count(), terms: await db.terms.count(), members: await db.members.count() }))
+  const counts = useLiveQuery(async () => ({ rules: await db.rules.count(), terms: await db.terms.count(), members: await db.members.count(), trash: await db.trash.count() }))
   const refresh = () => { void Promise.all([modelReady(FULL_SET), modelReady(SPEAKER_SET)]).then(([full, spk]) => setReady({ full, spk })); void navigator.storage?.estimate?.().then(async (e) => setUse({ ...e, persisted: await navigator.storage.persisted?.() })) }
   useEffect(refresh, [])
   const load = (set: typeof FULL_SET) => t.run('音声モデルをダウンロードしています', async (signal) => { try { setDl(0); await downloadModels(set, s.modelBase, (a, b) => setDl(a / b), signal); toast('ダウンロードしました。オフラインでも使えます'); await db.recordings.where('asr').equals('error').modify({ asr: 'queued' }); void kick() } finally { setDl(null); refresh() } })
@@ -57,20 +57,17 @@ export function Settings() {
           <div className="f"><span>音質</span><div className="chips">{[[32000, '節約'], [48000, '標準'], [96000, '高音質']].map(([b, l]) => <button key={b} className="chip" aria-pressed={s.bitrate === b} onClick={() => set('bitrate', b as number)}>{l}（1時間 約{Math.round(((b as number) / 8) * 3600 / 1e6)}MB）</button>)}</div></div>
           <Row label="「えーと」「あのー」を隠す" sub="元の文字は残ります"><Switch label="えーと、あのーを隠す" on={s.hideFillers} set={(v) => set('hideFillers', v)} /></Row>
           <div className="f"><span>画面の明るさ</span><div className="chips">{([['auto', '端末に合わせる'], ['light', '明るい'], ['dark', '暗い']] as const).map(([k, l]) => <button key={k} className="chip" aria-pressed={s.theme === k} onClick={() => set('theme', k)}>{l}</button>)}</div></div></section>
-        <section className="col"><h2>データ</h2><p className="sub">録音も文献もこの端末のブラウザーだけに保存されます。機種変更や故障に備えて、ときどき書き出してください。</p>
+        <section className="col"><h2>データ</h2><p className="sub">録音も文献もこの端末のブラウザーだけに保存されます。機種変更や故障に備えて、録音が増えたらホームでお知らせするので、書き出してください。読み込むときは、これまでのファイルをまとめて選べます。</p>
           {use && <Row label="使用量" sub={use.persisted ? '自動削除から保護されています' : 'ブラウザーが自動で削除する可能性があります'}><span className="num">{fmtSize(use.usage ?? 0)}</span>{!use.persisted && <button className="btn sm" onClick={async () => { const ok = await navigator.storage.persist(); refresh(); toast(ok ? '保護しました' : 'ホーム画面に追加すると保護されます', undefined, 5000) }}>保護する</button>}</Row>}
           <div className="row"><button className="btn grow" disabled={!!t.busy} onClick={() => setExp(true)}><Download size={18} />書き出す</button><button className="btn grow" disabled={!!t.busy} onClick={() => file.current?.click()}><Upload size={18} />読み込む</button></div>
-          <input ref={file} hidden type="file" accept=".zip,application/zip" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void t.run('読み込んでいます', async () => { const r = await importBackup(f); toast(`テーマ${r.pages}件、録音${r.recordings}件、文献${r.refs}件を読み込みました`); refresh() }) }} />
+          <input ref={file} hidden type="file" multiple accept=".zip,application/zip" onChange={(e) => { const f = [...(e.target.files ?? [])]; e.target.value = ''; if (f.length) void t.run('読み込んでいます', async () => { const r = await importBackup(f); toast(`テーマ${r.pages}件、録音${r.recordings}件、文献${r.refs}件を読み込みました`); refresh() }) }} />
+          <Link href="#/settings/trash" label="ごみ箱" n={`${counts?.trash ?? 0}件`} />
           <details><summary className="sub" style={{ minHeight: 40 }}>詳細設定</summary><Text k="modelBase" label="音声モデルの配布元" /></details>
           <p className="tiny">端末内の文字起こしには SenseVoiceSmall（FunAudioLLM）、話者分離には pyannote segmentation 3.0 と 3D-Speaker CAM++ を使っています。</p></section>
       </main>
-      {exp && <ExportSheet onClose={() => setExp(false)} run={(o) => { setExp(false); void t.run('書き出しています', async (_s, say) => { const b = await exportBackup(o, (p) => say(`書き出しています ${Math.round(p * 100)}%`)); await shareOrSave(b, `zemilog_${new Date().toLocaleDateString('sv')}.zip`) }) }} />}
+      {exp && <BackupSheet t={t} onClose={() => setExp(false)} />}
     </div>
   )
-}
-function ExportSheet({ onClose, run }: { onClose: () => void; run: (o: { audio: boolean; files: boolean; voices: boolean }) => void }) {
-  const [o, set] = useState({ audio: true, files: true, voices: false }), audio = useLiveQuery(async () => { let n = 0; await db.parts.each((p) => { n += p.size }); return n }, [], 0), files = useLiveQuery(async () => { let n = 0; await db.files.each((p) => { n += p.size }); return n }, [], 0)
-  return <Sheet title="データを書き出す" onClose={onClose}><p className="sub">テーマ、文字起こし、メモ、論点、文献情報、覚えた修正は必ず含まれます。</p><Row label="音声" sub={fmtSize(audio)}><Switch label="音声を含める" on={o.audio} set={(v) => set({ ...o, audio: v })} /></Row><Row label="添付ファイルと写真" sub={fmtSize(files)}><Switch label="添付ファイルと写真を含める" on={o.files} set={(v) => set({ ...o, files: v })} /></Row><Row label="参加者の声の特徴" sub="他人に渡すファイルには含めないでください"><Switch label="参加者の声の特徴を含める" on={o.voices} set={(v) => set({ ...o, voices: v })} /></Row><button className="btn pri" onClick={() => run(o)}>書き出す</button></Sheet>
 }
 export function Rules() {
   const list = useLiveQuery(() => db.rules.toArray(), [], []), pages = useLiveQuery(() => db.pages.toArray(), [], []), [e, setE] = useState<Rule | null>(null)

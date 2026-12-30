@@ -1,10 +1,11 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import { ChevronDown, ChevronRight, FileText, Mic, Plus, Settings as Gear, Share, SquarePlus } from 'lucide-react'
+import { Bookmark, ChevronDown, ChevronRight, FileText, Mic, Plus, Settings as Gear, Share, SquarePlus } from 'lucide-react'
 import { useState } from 'react'
 import { db, type Page, type Recording } from '../db/schema'
 import { addPage, childrenOf, subtree } from '../db/ops'
 import { fmtDate, fmtDur } from '../lib/text'
 import { isIOS, isStandalone } from '../lib/device'
+import { BackupCard } from './Backup'
 import { go, mc, promptDlg } from './kit'
 
 export async function createPage(parentId: string | null) {
@@ -44,8 +45,9 @@ export const asrLabel = (r: Recording) => r.status === 'recording' ? '録音中'
 
 export function Home() {
   const d = useLiveQuery(async () => {
+    const marks = await db.marks.count()
     const [pages, recs, todos] = await Promise.all([db.pages.toArray(), db.recordings.toArray(), db.nodes.where('type').equals('todo').filter((n) => !n.done).toArray()])
-    return { pages, recs, todos }
+    return { pages, recs, todos, marks }
   })
   if (!d) return <div className="app" />
   const recent = [...d.recs].sort((a, b) => b.createdAt - a.createdAt).slice(0, 5)
@@ -55,6 +57,7 @@ export function Home() {
       <header className="top"><h1 className="t" style={{ fontSize: 22 }}>ゼミログ</h1><a className="ib" href="#/settings" aria-label="設定"><Gear size={22} /></a></header>
       <main className="pad col" style={{ gap: 30 }}>
         {isIOS && !isStandalone && <AddToHome />}
+        <BackupCard />
         <section>
           <div className="row" style={{ minHeight: 48 }}><h2 className="grow">研究テーマ</h2>{!!d.pages.length && <button className="btn sm" onClick={() => createPage(null)}><Plus size={17} />テーマ</button>}</div>
           {d.pages.length ? <Tree pages={d.pages} recs={d.recs} parent={null} /> : (
@@ -69,6 +72,7 @@ export function Home() {
             ) })}
           </section>
         )}
+        {!!d.marks && <a className="item" style={{ marginBottom: -20 }} href="#/marks"><Bookmark size={20} color="var(--sub)" /><span className="grow n">しおり・メモを見返す</span><span className="tiny num">{d.marks}件</span></a>}
         {!!recent.length && <section><h2>最近の録音</h2>{recent.map((r) => <RecItem key={r.id} r={r} sub={d.pages.find((p) => p.id === r.pageId)?.title} />)}</section>}
       </main>
     </div>

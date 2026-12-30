@@ -70,15 +70,25 @@ const goodTitle = (t: string) => t.trim().length > 5 && !/^(untitled|microsoft w
 
 export function saveAs(blob: Blob, name: string) {
   const a = document.createElement('a')
-  a.href = URL.createObjectURL(blob); a.download = name.replace(/[\\/:*?"<>|\n]/g, '_')
+  a.href = URL.createObjectURL(blob); a.download = safe(name)
   document.body.append(a); a.click(); a.remove()
   setTimeout(() => URL.revokeObjectURL(a.href), 60_000)
 }
-/** 共有シートが使える端末では共有、なければ保存 */
-export async function shareOrSave(blob: Blob, name: string) {
-  const file = new File([blob], name.replace(/[\\/:*?"<>|\n]/g, '_'), { type: blob.type })
-  if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
-    try { await navigator.share({ files: [file], title: name }); return } catch (e) { if ((e as DOMException).name === 'AbortError') return }
+const safe = (n: string) => n.replace(/[\\/:*?"<>|\n]/g, '_')
+/**
+ * ファイルを渡す。スマホでは共有画面、それ以外は保存。
+ * iPhone は「ボタンを押した直後」でないと共有画面を開けないため、作るのに時間がかかったときは、もう一度押してもらう。
+ * 利用者がやめたときは false を返す。
+ */
+export async function deliver(files: File[], title = 'ファイルができました', body = '保存先や共有先を選んでください。'): Promise<boolean> {
+  if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files })) {
+    const share = async () => { try { await navigator.share({ files }); return 'ok' } catch (e) { const n = (e as DOMException).name; return n === 'AbortError' ? 'cancel' : n === 'NotAllowedError' ? 'tap' : 'fail' } }
+    let r = navigator.userActivation?.isActive === false ? 'tap' : await share()
+    if (r === 'tap') { const { confirmDlg } = await import('../ui/kit'); if (!(await confirmDlg(title, body, '保存・共有する', false))) return false; r = await share() }
+    if (r === 'ok') return true
+    if (r === 'cancel') return false
   }
-  saveAs(blob, name)
+  files.forEach((f) => saveAs(f, f.name))
+  return true
 }
+export const shareOrSave = (blob: Blob, name: string) => deliver([new File([blob], safe(name), { type: blob.type })])

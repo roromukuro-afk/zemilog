@@ -231,13 +231,6 @@ export async function mergeConcepts(from: Id, into: Id) {
     await db.concepts.delete(from)
   })
 }
-export async function deleteConcept(id: Id) {
-  await db.transaction('rw', db.concepts, db.edges, db.mentions, async () => {
-    await db.concepts.delete(id)
-    await db.edges.filter((e) => e.from === id || e.to === id).delete()
-    await db.mentions.where('conceptId').equals(id).delete()
-  })
-}
 
 /** 語の修正を覚えたとき、すでに作った論点・要旨・用語にも同じ修正を及ぼす */
 export async function applyToKnowledge(recordingId: Id, rules: { wrong: string; right: string }[]) {

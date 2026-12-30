@@ -4,10 +4,11 @@ import { Filter, GitMerge, Link2, Minus, Pencil, Play, Plus, Scan, Trash2 } from
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { db, type Concept, type ConceptKind } from '../db/schema'
 import { subtree } from '../db/ops'
-import { deleteConcept, linkConcepts, mergeConcepts, relinkConcept, upsertConcept } from '../ai/analyze'
+import { trashConcept } from '../db/trash'
+import { linkConcepts, mergeConcepts, relinkConcept, upsertConcept } from '../ai/analyze'
 import { shortCite } from '../lib/bib'
 import { fmtDate, fmtTime } from '../lib/text'
-import { Act, confirmDlg, Field, promptDlg, Sheet, toast } from './kit'
+import { Act, confirmDlg, Field, promptDlg, Sheet, toast, undoToast } from './kit'
 import { PagePicker } from './PageView'
 
 const KIND: Record<ConceptKind, string> = { concept: '概念', method: '手法', person: '人物', work: '文献・作品', data: 'データ' }
@@ -162,6 +163,6 @@ function ConceptSheet({ c, near, all, open, onClose }: { c: Concept; near: { n: 
     {!!near.length && <div className="f"><span>つながる用語</span><div className="chips">{near.map(({ n, label }) => <button key={n.id} className="chip" onClick={() => open(n.id)}>{label && <span className="tiny">{label}</span>}{n.label}</button>)}</div></div>}
     {!!d?.recs.length && <div><h3>出てきた場面</h3>{d.recs.map(({ rec, utts, n }) => rec && <div key={rec.id} style={{ paddingTop: 8 }}><p className="tiny num">{fmtDate(rec.createdAt)}　{rec.title}（{n}回）</p>{utts.map((u) => <a className="act" style={{ color: 'inherit', textDecoration: 'none', fontSize: 15 }} key={u.id} href={`#/r/${rec.id}?u=${u.id}&q=${encodeURIComponent(c.label)}`}><Play size={16} /><span className="grow"><b className="num">{fmtTime(u.start)}</b>　{u.text.length > 90 ? u.text.slice(0, 90) + '…' : u.text}</span></a>)}</div>)}</div>}
     {!!d?.refs.length && <div><h3>関わる文献</h3>{d.refs.map((r) => <a className="act" style={{ color: 'inherit', textDecoration: 'none' }} key={r.id} href={`#/ref/${r.id}`}>{r.title}</a>)}</div>}
-    <div><Act icon={<Link2 size={20} />} onClick={() => setMode('link')}>ほかの用語と結ぶ</Act><Act icon={<GitMerge size={20} />} onClick={() => setMode('merge')}>同じ意味の用語にまとめる</Act><Act icon={<Pencil size={20} />} onClick={async () => { const t = await promptDlg('名前を変える', '用語', c.label); if (t) { await db.concepts.update(c.id, { label: t, aliases: [...new Set([...c.aliases, c.label])], origin: 'manual' }); await relinkConcept(c.id) } }}>名前を変える</Act><Act icon={<Trash2 size={20} />} danger onClick={async () => { onClose(); await deleteConcept(c.id) }}>削除</Act></div>
+    <div><Act icon={<Link2 size={20} />} onClick={() => setMode('link')}>ほかの用語と結ぶ</Act><Act icon={<GitMerge size={20} />} onClick={() => setMode('merge')}>同じ意味の用語にまとめる</Act><Act icon={<Pencil size={20} />} onClick={async () => { const t = await promptDlg('名前を変える', '用語', c.label); if (t) { await db.concepts.update(c.id, { label: t, aliases: [...new Set([...c.aliases, c.label])], origin: 'manual' }); await relinkConcept(c.id) } }}>名前を変える</Act><Act icon={<Trash2 size={20} />} danger onClick={async () => { onClose(); undoToast('用語', await trashConcept(c.id)) }}>削除</Act></div>
   </Sheet>
 }

@@ -2,13 +2,14 @@ import 'fake-indexeddb/auto'
 import fs from 'node:fs'
 import { beforeEach, expect, it } from 'vitest'
 import { db, uid, type Segment } from '../../src/db/schema'
-import { newRecording, addPage, movePage, deletePage, subtree, childrenOf } from '../../src/db/ops'
+import { newRecording, addPage, movePage, subtree, childrenOf } from '../../src/db/ops'
 import { applyRulesToAll, assemble, linkSpeakers, matchMembers, retidy } from '../../src/ai/transcribe'
 import { applyToKnowledge, buildNetwork, mergeConcepts, structure, relinkConcept } from '../../src/ai/analyze'
 import { createDoc } from '../../src/ai/docs'
 import { cluster } from '../../src/engine/cluster'
 import { parseTranscription } from '../../src/ai/gemini'
 import { exportBackup, importBackup } from '../../src/db/backup'
+import { trashPage } from '../../src/db/trash'
 const out = JSON.parse(fs.readFileSync(new URL('../fixtures/engine-output.json', import.meta.url), 'utf8')) as Segment['result']
 const jitter = (v: number[], s: number) => v.map((x, i) => x + Math.sin(i * 7.3 + s) * 0.012)
 beforeEach(async () => { await Promise.all(db.tables.map((t) => t.clear())) })
@@ -78,7 +79,7 @@ it('ページの親子: 循環を拒み、削除しても録音は残る', async
   await expect(movePage(a, c)).rejects.toThrow()
   await movePage(c, a)
   const ps = await db.pages.toArray(); expect(childrenOf(ps, a).map((p) => p.title)).toEqual(['B', 'C']); expect(subtree(ps, a)).toHaveLength(3)
-  const id = await seed(b); await deletePage(a)
+  const id = await seed(b); await trashPage(a)
   expect(await db.pages.count()).toBe(0); expect((await db.recordings.get(id))!.pageId).toBeNull()
 })
 it('Gemini の応答を発言に区切る', () => {
@@ -94,7 +95,7 @@ it('バックアップ: APIキーと声の特徴を含めず、別の端末で�
   await db.members.add({ id: 'm', name: '佐藤', color: 0, voice: [1, 2], voiceSec: 9, createdAt: 1 })
   const id = await seed(await addPage(null, 'T')); await assemble(id)
   await db.parts.add({ id: 'p', recordingId: id, idx: 0, offset: 0, duration: 1, mime: 'audio/webm', size: 3, state: 'closed', blob: new Blob([new Uint8Array([1, 2, 3])]) })
-  const z = await exportBackup({ audio: true, files: true, voices: false })
+  const { blobs: [z] } = await exportBackup({ audio: true, files: true, voices: false })
   expect(Buffer.from(await z.arrayBuffer()).includes('SECRET')).toBe(false)
   await Promise.all(db.tables.map((t) => t.clear()))
   expect(await importBackup(z)).toMatchObject({ recordings: 1, pages: 1 })

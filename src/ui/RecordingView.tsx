@@ -1,10 +1,11 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { Bookmark, Check, ChevronLeft, Download, FileText, FolderInput, GitBranch, ListTree, Merge, MoreHorizontal, NotebookPen, Pause, Pencil, Play, Plus, RotateCcw, RotateCw, Scissors, Share2, Sparkles, Trash2, Users } from 'lucide-react'
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { delBin, partBlob } from '../db/bin'
+import { partBlob } from '../db/bin'
 import { db, uid, type Mark, type Recording, type Speaker, type Utterance } from '../db/schema'
-import { ancestors, deleteRecording, moveRecording, speakerName } from '../db/ops'
+import { ancestors, moveRecording, speakerName } from '../db/ops'
 import { useSettings } from '../db/settings'
+import { trashMark, trashRecording } from '../db/trash'
 import { applyToKnowledge, buildNetwork, proofread, structure } from '../ai/analyze'
 import { transcriptMarkdown } from '../ai/docs'
 import { llmReady } from '../ai/llm'
@@ -17,7 +18,7 @@ import { MakeDoc } from './DocView'
 import { AddNodeSheet, addNode, NodeTree } from './Nodes'
 import { PagePicker } from './PageView'
 import { LABELS, MarkRow } from './RecordScreen'
-import { Act, Busy, confirmDlg, errText, Field, go, mc, promptDlg, Sheet, Tabs, toast, useTask } from './kit'
+import { Act, Busy, confirmDlg, errText, Field, go, mc, promptDlg, Sheet, Tabs, toast, undoToast, useTask } from './kit'
 
 const usePlayer = () => useSyncExternalStore(player.subscribe, player.getSnapshot)
 type Tab = 'text' | 'marks' | 'nodes' | 'docs'
@@ -33,7 +34,7 @@ export function RecordingView({ id, query }: { id: string; query: URLSearchParam
   const docs = useLiveQuery(() => db.docs.where('recordingId').equals(id).toArray(), [id], [])
   const pages = useLiveQuery(() => db.pages.toArray(), [], [])
   useEffect(() => { if (rec?.status === 'saved') void player.load(id) }, [id, rec?.status, rec?.duration])
-  useEffect(() => { const u = query.get('tab'); if (u) setTab(u as Tab); else if (query.get('u')) setTab('text') }, [query.toString()])
+  useEffect(() => { const u = query.get('tab'); if (u) setTab(u as Tab); else if (query.get('u') || query.get('t')) setTab('text') }, [query.toString()])
   if (rec === undefined || !utts) return <div className="app" />
   if (!rec) return <div className="app"><p className="empty">この録音は削除されています。<a className="btn" href="#/">テーマ一覧へ</a></p></div>
   const path = ancestors(pages, rec.pageId), busy = rec.asr === 'queued' || rec.asr === 'running'
@@ -45,7 +46,7 @@ export function RecordingView({ id, query }: { id: string; query: URLSearchParam
   const again = async () => { setMenu(false); if (utts.some((u) => u.edited) && !(await confirmDlg('文字起こしをやり直しますか？', '手で直した内容は失われます。学習した修正は次の結果にも反映されます。', 'やり直す'))) return; await enqueue(id, true) }
   const exportAudio = () => { setMenu(false); void task.run('音声ファイルを作っています', async () => { const ps = await db.parts.where('recordingId').equals(id).sortBy('idx'); const src = (await Promise.all(ps.map(async (p) => ({ blob: await partBlob(p), offset: p.offset })))).filter((x): x is { blob: Blob; offset: number } => !!x.blob); const b = await joinParts(src); await shareOrSave(b, `${rec.title}.${extFor(b.type || ps[0].mime)}`) }) }
   const exportText = async () => { setMenu(false); await shareOrSave(new Blob([await transcriptMarkdown(rec, { fillers: st.hideFillers })], { type: 'text/plain' }), `${rec.title}.txt`) }
-  const remove = async () => { setMenu(false); if (await confirmDlg(`「${rec.title}」を削除しますか？`, '音声、文字起こし、メモ、論点が消えます。元に戻せません。', '削除')) { player.stop(); await cancel(id); await deleteRecording(id); go(rec.pageId ? `p/${rec.pageId}` : '', true) } }
+  const remove = async () => { setMenu(false); if (await confirmDlg(`「${rec.title}」を削除しますか？`, '音声、文字起こし、メモ、論点をごみ箱へ移します。30日間は元に戻せます。', '削除')) { player.stop(); if (busy) await cancel(id); undoToast('録音', await trashRecording(id)); go(rec.pageId ? `p/${rec.pageId}` : '', true) } }
   return (
     <div className="app withbar">
       <header className="top"><a className="ib" href={rec.pageId ? `#/p/${rec.pageId}?tab=recs` : '#/'} aria-label="戻る"><ChevronLeft size={24} /></a><span className="t" /><button className="ib" aria-label="録音の操作" onClick={() => setMenu(true)}><MoreHorizontal size={22} /></button></header>
@@ -67,7 +68,7 @@ export function RecordingView({ id, query }: { id: string; query: URLSearchParam
             <button className="chip" onClick={() => setPeople(true)}><Users size={16} />話者 {rec.speakers.length}人</button>
             {ai && <button className="chip" disabled={!!task.busy} onClick={proof}><Sparkles size={16} />不自然な箇所を直す</button>}
             <button className="chip" disabled={!!task.busy} onClick={() => { pickTab('nodes'); if (!nodes.length) void organize() }}><ListTree size={16} />論点に整理</button><button className="chip" disabled={!!task.busy} onClick={network}><GitBranch size={16} />用語のつながり</button><button className="chip" onClick={() => setMaking(true)}><FileText size={16} />資料を作る</button>
-          </div><Transcript rec={rec} utts={utts} marks={marks} focus={query.get('u')} find={query.get('q') ?? ''} hideFillers={st.hideFillers} /></>}
+          </div><Transcript rec={rec} utts={utts} marks={marks} focus={query.get('u') ?? (query.get('t') ? utts.findLast((u) => u.start <= Number(query.get('t')) + .5)?.id ?? null : null)} find={query.get('q') ?? ''} hideFillers={st.hideFillers} /></>}
           {rec.asr === 'done' && !utts.length && <p className="empty">話し声が見つかりませんでした。</p>}
         </>}
         {tab === 'marks' && <MarksTab rec={rec} marks={marks} />}
@@ -149,7 +150,7 @@ function Transcript({ rec, utts, marks, focus, find, hideFillers }: { rec: Recor
   const count = useMemo(() => [...sus.values()].reduce((s, x) => s + x.length, 0), [sus])
   useEffect(() => { const el = focus && document.getElementById(`u-${focus}`); if (el) el.scrollIntoView({ block: 'center' }) }, [focus, utts.length > 0])
   useEffect(() => { if (!p.playing || edit || !now) return; const el = document.getElementById(`u-${now}`), r = el?.getBoundingClientRect(); if (r && (r.top > innerHeight - 230 || r.bottom < 100) && r.top < innerHeight * 2 && r.bottom > -innerHeight) el!.scrollIntoView({ block: 'center', behavior: 'smooth' }) }, [now])
-  const play = useCallback(async (t: number) => { await player.load(rec.id); await player.play(t) }, [rec.id])
+  const play = useCallback((t: number) => player.start(rec.id, t), [rec.id])
   const save = useCallback(async (u: Utterance, text: string) => {
     setEdit(null)
     text = text.trim()
@@ -316,7 +317,7 @@ function MarkSheet({ rec, m, onClose }: { rec: Recording; m: Mark; onClose: () =
   return <Sheet title={fmtTime(m.t)} onClose={() => { void done() }}>
     {m.kind === 'bookmark' && <div className="chips">{LABELS.map((l) => <button key={l} className="chip" aria-pressed={label === l} onClick={() => setLabel(l)}>{l}</button>)}</div>}
     <textarea className="in" aria-label="メモ" placeholder="メモ" value={text} onChange={(e) => setText(e.target.value)} />
-    <div><Act icon={<Play size={20} />} onClick={() => { void player.load(rec.id).then(() => player.play(Math.max(0, m.t - 3))) }}>この時点から聞く</Act>{m.refId && <Act icon={<FileText size={20} />} onClick={() => go(`ref/${m.refId}`)}>文献を開く</Act>}<Act icon={<ListTree size={20} />} disabled={!text.trim()} onClick={async () => { await addNode(rec, { text: text.trim(), type: label === '決定' ? 'decision' : label === '宿題' ? 'todo' : label === '疑問' ? 'question' : 'issue' }); toast('論点に加えました') }}>論点に加える</Act><Act icon={<Trash2 size={20} />} danger onClick={async () => { await db.marks.delete(m.id); if (m.fileId) { await db.files.delete(m.fileId); await delBin([m.fileId]) } onClose() }}>削除</Act></div>
+    <div><Act icon={<Play size={20} />} onClick={() => { player.start(rec.id, Math.max(0, m.t - 3)) }}>この時点から聞く</Act>{m.refId && <Act icon={<FileText size={20} />} onClick={() => go(`ref/${m.refId}`)}>文献を開く</Act>}<Act icon={<ListTree size={20} />} disabled={!text.trim()} onClick={async () => { await addNode(rec, { text: text.trim(), type: label === '決定' ? 'decision' : label === '宿題' ? 'todo' : label === '疑問' ? 'question' : 'issue' }); toast('論点に加えました') }}>論点に加える</Act><Act icon={<Trash2 size={20} />} danger onClick={async () => { undoToast('メモ', await trashMark(m.id)); onClose() }}>削除</Act></div>
     <button className="btn pri" onClick={done}>保存</button>
   </Sheet>
 }

@@ -85,6 +85,7 @@ export class ZemiDB extends Dexie {
   docs!: EntityTable<Doc, 'id'>
   settings!: EntityTable<Setting, 'key'>
   segments!: EntityTable<Segment, 'id'>
+  trash!: EntityTable<import('./trash').TrashItem, 'id'>
   bin!: Table<{ id: Id; seq: number; data: ArrayBuffer }, [string, number]>
   constructor(name = 'zemilog') {
     super(name)
@@ -109,6 +110,7 @@ export class ZemiDB extends Dexie {
       segments: 'id, recordingId',
     })
     this.version(2).stores({ bin: '[id+seq], id' })
+    this.version(3).stores({ trash: 'id, at' })
   }
 }
 export const db = new ZemiDB()

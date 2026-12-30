@@ -3,10 +3,11 @@ import { ArrowDown, ArrowUp, CornerDownRight, Play, Plus, Trash2 } from 'lucide-
 import { useState } from 'react'
 import { db, uid, type DNode, type NodeType, type Recording } from '../db/schema'
 import { speakerName } from '../db/ops'
+import { trashNode } from '../db/trash'
 import { NODE_TYPES } from '../ai/analyze'
 import { fmtTime } from '../lib/text'
 import { player } from '../rec/player'
-import { Act, Field, Sheet } from './kit'
+import { Act, Field, Sheet, undoToast } from './kit'
 
 export const TYPE_COLOR: Record<NodeType, string> = { issue: 'var(--ink)', claim: 'var(--m0)', evidence: 'var(--m2)', counter: 'var(--m1)', question: 'var(--m3)', answer: 'var(--m5)', decision: 'var(--m2)', open: 'var(--m4)', todo: 'var(--m6)' }
 const kidsOf = (nodes: DNode[], id: string | null) => nodes.filter((n) => n.parentId === id).sort((a, b) => a.order - b.order)
@@ -37,14 +38,14 @@ function NodeSheet({ rec, n, nodes, onClose, open }: { rec: Recording; n: DNode;
   const desc = (id: string): string[] => [id, ...nodes.filter((x) => x.parentId === id).flatMap((x) => desc(x.id))]
   const mine = desc(n.id)
   const shift = async (d: -1 | 1) => { const s = kidsOf(nodes, n.parentId), i = s.findIndex((x) => x.id === n.id), j = i + d; if (j < 0 || j >= s.length) return; [s[i], s[j]] = [s[j], s[i]]; await Promise.all(s.map((x, k) => db.nodes.update(x.id, { order: k + 1 }))) }
-  const remove = async () => { await db.nodes.where('parentId').equals(n.id).modify({ parentId: n.parentId }); await db.nodes.delete(n.id); onClose() }
+  const remove = async () => { undoToast('項目', await trashNode(n.id)); onClose() }
   return (
     <Sheet title="論点の項目" onClose={() => { commit(); onClose() }}>
       <div className="chips">{(Object.keys(NODE_TYPES) as NodeType[]).map((t) => <button key={t} className="chip" aria-pressed={n.type === t} onClick={() => save({ type: t })}>{NODE_TYPES[t]}</button>)}</div>
       <textarea className="in" aria-label="内容" rows={3} value={text} onChange={(e) => setText(e.target.value)} onBlur={commit} />
       {n.type === 'todo' && <label className="row"><input type="checkbox" checked={!!n.done} onChange={(e) => save({ done: e.target.checked })} style={{ width: 22, height: 22 }} />完了した</label>}
       <Field label="どの項目の下に置くか"><select className="in" value={n.parentId ?? ''} onChange={(e) => save({ parentId: e.target.value || null })}><option value="">いちばん上</option>{nodes.filter((x) => !mine.includes(x.id)).map((x) => <option key={x.id} value={x.id}>{NODE_TYPES[x.type]}: {x.text.slice(0, 40)}</option>)}</select></Field>
-      {!!utts.length && <div><h3>もとの発言</h3>{utts.map((u) => <button key={u.id} className="act" onClick={async () => { await player.load(rec.id); void player.play(u.start); location.hash = `/r/${rec.id}?u=${u.id}`; onClose() }}><Play size={18} /><span className="grow sub"><b className="num">{fmtTime(u.start)}</b> {speakerName(rec, u.spk)}: {u.text}</span></button>)}</div>}
+      {!!utts.length && <div><h3>もとの発言</h3>{utts.map((u) => <button key={u.id} className="act" onClick={() => { player.start(rec.id, u.start); location.hash = `/r/${rec.id}?u=${u.id}`; onClose() }}><Play size={18} /><span className="grow sub"><b className="num">{fmtTime(u.start)}</b> {speakerName(rec, u.spk)}: {u.text}</span></button>)}</div>}
       <div>
         <Act icon={<Plus size={20} />} onClick={async () => { commit(); open(await addNode(rec, { parentId: n.id, type: n.type === 'issue' ? 'claim' : 'evidence', text: '新しい項目' })) }}>この下に項目を足す</Act>
         <Act icon={<ArrowUp size={20} />} onClick={() => shift(-1)}>上へ</Act><Act icon={<ArrowDown size={20} />} onClick={() => shift(1)}>下へ</Act>

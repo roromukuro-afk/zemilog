@@ -21,6 +21,8 @@ export function toast(text: string, action?: T['action'], ms = action ? 8000 : 3
   toasts = [...toasts.slice(-1), t]; emit()
   setTimeout(() => { toasts = toasts.filter((x) => x !== t); emit() }, ms)
 }
+/** 消した直後に、その場で取り消せるようにする */
+export const undoToast = (what: string, id: string) => toast(`${what}を消しました`, { label: '元に戻す', run: () => { void import('../db/trash').then((t) => t.restore(id)).then(() => toast('元に戻しました'), (e) => toast(errText(e))) } }, 9000)
 export const errText = (e: unknown) => (e instanceof Error ? e.message : String(e))
 export function Toasts() {
   const list = useSyncExternalStore((f) => { tl.add(f); return () => { tl.delete(f) } }, () => toasts)

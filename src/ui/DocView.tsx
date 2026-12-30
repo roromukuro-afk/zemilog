@@ -3,6 +3,7 @@ import { ChevronLeft, Copy, FileText, Pencil, Presentation, Printer, Share2, Tra
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { db } from '../db/schema'
+import { trashDoc } from '../db/trash'
 import { useSettings } from '../db/settings'
 import { createDoc, TEMPLATES, type TemplateId } from '../ai/docs'
 import { llmReady } from '../ai/llm'
@@ -10,7 +11,7 @@ import { toDocx, toPptx } from '../lib/export'
 import { toPdf } from '../lib/pdf'
 import { shareOrSave } from '../lib/files'
 import { fmtDate } from '../lib/text'
-import { Act, Busy, confirmDlg, go, Sheet, toast, useDraft, useTask } from './kit'
+import { Act, Busy, go, Sheet, toast, undoToast, useDraft, useTask } from './kit'
 import { Md, mdHtml } from './Md'
 
 export function MakeDoc({ scope, onClose }: { scope: { recordingId?: string; pageId?: string | null }; onClose: () => void }) {
@@ -32,7 +33,7 @@ export function DocView({ id }: { id: string }) {
   const exp = (label: string, ext: string, f: () => Promise<Blob>) => { setOut(false); void t.run(`${label}を作っています`, async () => shareOrSave(await f(), `${d.title}.${ext}`)) }
   return (
     <div className="app">
-      <header className="top"><a className="ib" href={`#/${up}`} aria-label="戻る"><ChevronLeft size={24} /></a><span className="t" /><button className="ib" aria-label={edit ? '編集を終える' : '編集'} aria-pressed={edit} onClick={() => { body.flush(); title.flush(); setEdit(!edit) }}><Pencil size={20} /></button><button className="ib" aria-label="書き出す" onClick={() => { body.flush(); setOut(true) }}><Share2 size={20} /></button><button className="ib" aria-label="削除" onClick={async () => { if (await confirmDlg('この資料を削除しますか？', '元の録音や文字起こしは残ります。', '削除')) { await db.docs.delete(id); go(up, true) } }}><Trash2 size={20} /></button></header>
+      <header className="top"><a className="ib" href={`#/${up}`} aria-label="戻る"><ChevronLeft size={24} /></a><span className="t" /><button className="ib" aria-label={edit ? '編集を終える' : '編集'} aria-pressed={edit} onClick={() => { body.flush(); title.flush(); setEdit(!edit) }}><Pencil size={20} /></button><button className="ib" aria-label="書き出す" onClick={() => { body.flush(); setOut(true) }}><Share2 size={20} /></button><button className="ib" aria-label="削除" onClick={async () => { undoToast('資料', await trashDoc(id)); go(up, true) }}><Trash2 size={20} /></button></header>
       <main className="pad"><Busy t={t} />{edit ? <div className="col"><input className="in" aria-label="題" value={title.v} onChange={(e) => title.set(e.target.value)} /><textarea className="in" aria-label="本文（Markdown）" style={{ minHeight: '62dvh' }} value={body.v} onChange={(e) => body.set(e.target.value)} /><button className="btn pri" onClick={() => { body.flush(); title.flush(); setEdit(false) }}>編集を終える</button></div> : <><h1 style={{ marginBottom: 4 }}>{d.title}</h1><p className="tiny num" style={{ marginBottom: 16 }}>{TEMPLATES[d.template as TemplateId]?.name}　{fmtDate(d.updatedAt, true)}</p><Md text={d.body} /></>}</main>
       {out && <Sheet title="書き出す" onClose={() => setOut(false)}><div>
         <Act icon={<FileText size={21} />} onClick={() => exp('PDF', 'pdf', () => toPdf(d.title, d.body))}>PDF（.pdf）</Act><Act icon={<FileText size={21} />} onClick={() => exp('Word', 'docx', () => toDocx(d.title, d.body))}>Word（.docx）</Act><Act icon={<Presentation size={21} />} onClick={() => exp('PowerPoint', 'pptx', () => toPptx(d.title, d.body))}>PowerPoint（.pptx）<br /><span className="tiny">見出しごとに1枚のスライドになります</span></Act>
