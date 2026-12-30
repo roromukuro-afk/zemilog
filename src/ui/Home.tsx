@@ -1,9 +1,10 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import { ChevronDown, ChevronRight, FileText, Mic, Plus, Settings as Gear } from 'lucide-react'
+import { ChevronDown, ChevronRight, FileText, Mic, Plus, Settings as Gear, Share, SquarePlus } from 'lucide-react'
 import { useState } from 'react'
 import { db, type Page, type Recording } from '../db/schema'
 import { addPage, childrenOf, subtree } from '../db/ops'
 import { fmtDate, fmtDur } from '../lib/text'
+import { isIOS, isStandalone } from '../lib/device'
 import { go, mc, promptDlg } from './kit'
 
 export async function createPage(parentId: string | null) {
@@ -53,6 +54,7 @@ export function Home() {
     <div className="app">
       <header className="top"><h1 className="t" style={{ fontSize: 22 }}>ゼミログ</h1><a className="ib" href="#/settings" aria-label="設定"><Gear size={22} /></a></header>
       <main className="pad col" style={{ gap: 30 }}>
+        {isIOS && !isStandalone && <AddToHome />}
         <section>
           <div className="row" style={{ minHeight: 48 }}><h2 className="grow">研究テーマ</h2>{!!d.pages.length && <button className="btn sm" onClick={() => createPage(null)}><Plus size={17} />テーマ</button>}</div>
           {d.pages.length ? <Tree pages={d.pages} recs={d.recs} parent={null} /> : (
@@ -75,4 +77,10 @@ export function Home() {
 export function Unfiled() {
   const recs = useLiveQuery(() => db.recordings.filter((r) => !r.pageId).toArray(), [], [])
   return <div className="app"><header className="top"><a className="ib" href="#/" aria-label="戻る"><ChevronRight size={24} style={{ transform: 'scaleX(-1)' }} /></a><h1 className="t">未分類の録音</h1></header><main className="pad">{recs.sort((a, b) => b.createdAt - a.createdAt).map((r) => <RecItem key={r.id} r={r} />)}{!recs.length && <p className="empty">未分類の録音はありません。</p>}</main></div>
+}
+/** iPhone は Safari とホーム画面のアプリで保存場所が分かれるため、使い始める前に追加してもらう */
+function AddToHome() {
+  return <section className="note col"><b>先にホーム画面へ追加してください</b>
+    <ol className="steps"><li>Safari の<b>共有ボタン</b> <Share size={17} style={{ display: 'inline', verticalAlign: '-3px' }} aria-hidden /> を押す</li><li><b>「ホーム画面に追加」</b> <SquarePlus size={17} style={{ display: 'inline', verticalAlign: '-3px' }} aria-hidden /> を選ぶ</li><li>ホーム画面の「ゼミログ」から開く</li></ol>
+    <span className="sub">Safari で録ったデータは、ホーム画面のアプリには引き継がれません。Safari のままだと、7日間使わないとデータが消えることもあります。</span></section>
 }

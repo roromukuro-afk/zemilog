@@ -1,5 +1,6 @@
 /** 端末内データの書き出し・読み込み（zip）。音声や添付ファイルは圧縮せずそのまま入れる */
 import { Zip, ZipPassThrough, ZipDeflate, unzip, strToU8, strFromU8 } from 'fflate'
+import { fileBlob, partBlob, putBin } from './bin'
 import { db, type FileRec, type Part } from './schema'
 import { DEVICE_KEYS, SECRET_KEYS } from './settings'
 const SKIP = [...SECRET_KEYS, ...DEVICE_KEYS]
@@ -27,8 +28,8 @@ export async function exportBackup(o: { audio: boolean; files: boolean; voices: 
   const pk = o.audio ? await db.parts.toCollection().primaryKeys() : [], fk = o.files ? await db.files.toCollection().primaryKeys() : []
   const parts: Omit<Part, 'blob'>[] = [], files: Omit<FileRec, 'blob'>[] = []
   let n = 0
-  for (const id of pk) { const { blob, ...m } = (await db.parts.get(id))!; if (blob) { parts.push(m); await raw(`audio/${id}`, blob) } onProgress?.(++n / (pk.length + fk.length)) }
-  for (const id of fk) { const { blob, ...m } = (await db.files.get(id))!; files.push(m); await raw(`files/${id}`, blob); onProgress?.(++n / (pk.length + fk.length)) }
+  for (const id of pk) { const p = (await db.parts.get(id))!, { blob: _, ...m } = p, blob = await partBlob(p); if (blob) { parts.push({ ...m, state: 'closed', size: blob.size }); await raw(`audio/${id}`, blob) } onProgress?.(++n / (pk.length + fk.length)) }
+  for (const id of fk) { const f = (await db.files.get(id))!, { blob: _, ...m } = f; files.push(m); await raw(`files/${id}`, await fileBlob(f)); onProgress?.(++n / (pk.length + fk.length)) }
   text('parts.json', parts); text('files.json', files)
   zip.end()
   await done
@@ -40,14 +41,16 @@ export async function importBackup(blob: Blob): Promise<{ recordings: number; pa
   const z = await new Promise<Record<string, Uint8Array>>((ok, ng) => blob.arrayBuffer().then((b) => unzip(new Uint8Array(b), (e, d) => (e ? ng(new Error('zip を読み取れませんでした')) : ok(d)))))
   const json = (n: string) => (z[n] ? JSON.parse(strFromU8(z[n])) : [])
   if (!z['meta.json'] || json('meta.json').format !== FORMAT) throw new Error('ゼミログのバックアップではありません')
+  const has = (k: string) => (x: { id: string }) => !!z[`${k}/${x.id}`]
+  const parts = (json('parts.json') as Part[]).filter(has('audio')), files = (json('files.json') as FileRec[]).filter(has('files'))
+  for (const [k, list] of [['audio', parts], ['files', files]] as const) for (const x of list) await putBin(x.id, new Blob([z[`${k}/${x.id}`] as Uint8Array<ArrayBuffer>]))
   await db.transaction('rw', db.tables, async () => {
     for (const t of TABLES) {
       const rows = json(`${t}.json`)
       if (t === 'settings') await db.settings.bulkPut(rows.filter((r: { key: string }) => !SKIP.includes(r.key)))
       else await db.table(t).bulkPut(rows)
     }
-    for (const p of json('parts.json') as Part[]) if (z[`audio/${p.id}`]) await db.parts.put({ ...p, blob: new Blob([z[`audio/${p.id}`] as Uint8Array<ArrayBuffer>], { type: p.mime }) })
-    for (const f of json('files.json') as FileRec[]) if (z[`files/${f.id}`]) await db.files.put({ ...f, blob: new Blob([z[`files/${f.id}`] as Uint8Array<ArrayBuffer>], { type: f.mime }) })
+    await db.parts.bulkPut(parts); await db.files.bulkPut(files)
   })
   // 途中だった文字起こしは、端末をまたぐと続きから再開できない
   await db.recordings.where('asr').anyOf('running', 'queued').modify({ asr: 'none' })

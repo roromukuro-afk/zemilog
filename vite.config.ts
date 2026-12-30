@@ -10,6 +10,10 @@ function vendor(): Plugin {
   return { name: 'vendor', buildStart() {
     const nm = (p: string) => path.resolve('node_modules', p)
     for (const f of ['ort-wasm-simd-threaded.mjs', 'ort-wasm-simd-threaded.wasm']) copy(nm(`onnxruntime-web/dist/${f}`), `public/ort/${f}`)
+    // iPhone の Safari は 4GB 分の共有メモリを予約できないことがある。取れる大きさまで順に下げる
+    const js = 'public/ort/ort-wasm-simd-threaded.mjs', src = fs.readFileSync(js, 'utf8'), whole = 'new WebAssembly.Memory({initial:256,maximum:65536,shared:!0})'
+    if (src.includes(whole)) fs.writeFileSync(js, src.replace(whole, '(()=>{let e;for(const m of globalThis.__ortPages??[65536,32768,24576,16384,12288,10240])try{return new WebAssembly.Memory({initial:256,maximum:m,shared:!0})}catch(x){e=x}throw e})()'))
+    else if (!src.includes('__ortPages')) throw new Error('onnxruntime-web の構成が変わりました。メモリ予約の調整を見直してください')
     for (const d of ['cmaps', 'standard_fonts', 'wasm']) copy(nm(`pdfjs-dist/${d}`), `public/pdfjs/${d}`)
   } }
 }

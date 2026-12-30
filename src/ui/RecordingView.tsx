@@ -1,6 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { Bookmark, Check, ChevronLeft, Download, FileText, FolderInput, GitBranch, ListTree, Merge, MoreHorizontal, NotebookPen, Pause, Pencil, Play, Plus, RotateCcw, RotateCw, Scissors, Share2, Sparkles, Trash2, Users } from 'lucide-react'
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { delBin, partBlob } from '../db/bin'
 import { db, uid, type Mark, type Recording, type Speaker, type Utterance } from '../db/schema'
 import { ancestors, deleteRecording, moveRecording, speakerName } from '../db/ops'
 import { useSettings } from '../db/settings'
@@ -42,7 +43,7 @@ export function RecordingView({ id, query }: { id: string; query: URLSearchParam
   const network = () => task.run('用語のつながりを作っています', async (signal) => { const r = await buildNetwork(rec, { signal }); toast(`${r.concepts}語を知識のつながりに加えました`, { label: '見る', run: () => go('graph') }) })
   const proof = () => task.run('不自然な箇所を探しています', async (signal, say) => { const n = await proofread(rec, { signal, onProgress: (p) => say(`不自然な箇所を探しています ${Math.round(p * 100)}%`) }); toast(n ? `${n}か所の修正案があります。色の付いた語をタップしてください` : '直すべき箇所は見つかりませんでした') })
   const again = async () => { setMenu(false); if (utts.some((u) => u.edited) && !(await confirmDlg('文字起こしをやり直しますか？', '手で直した内容は失われます。学習した修正は次の結果にも反映されます。', 'やり直す'))) return; await enqueue(id, true) }
-  const exportAudio = () => { setMenu(false); void task.run('音声ファイルを作っています', async () => { const ps = (await db.parts.where('recordingId').equals(id).sortBy('idx')).filter((p) => p.blob); const b = await joinParts(ps.map((p) => ({ blob: p.blob!, offset: p.offset }))); await shareOrSave(b, `${rec.title}.${extFor(b.type || ps[0].mime)}`) }) }
+  const exportAudio = () => { setMenu(false); void task.run('音声ファイルを作っています', async () => { const ps = await db.parts.where('recordingId').equals(id).sortBy('idx'); const src = (await Promise.all(ps.map(async (p) => ({ blob: await partBlob(p), offset: p.offset })))).filter((x): x is { blob: Blob; offset: number } => !!x.blob); const b = await joinParts(src); await shareOrSave(b, `${rec.title}.${extFor(b.type || ps[0].mime)}`) }) }
   const exportText = async () => { setMenu(false); await shareOrSave(new Blob([await transcriptMarkdown(rec, { fillers: st.hideFillers })], { type: 'text/plain' }), `${rec.title}.txt`) }
   const remove = async () => { setMenu(false); if (await confirmDlg(`「${rec.title}」を削除しますか？`, '音声、文字起こし、メモ、論点が消えます。元に戻せません。', '削除')) { player.stop(); await cancel(id); await deleteRecording(id); go(rec.pageId ? `p/${rec.pageId}` : '', true) } }
   return (
@@ -315,7 +316,7 @@ function MarkSheet({ rec, m, onClose }: { rec: Recording; m: Mark; onClose: () =
   return <Sheet title={fmtTime(m.t)} onClose={() => { void done() }}>
     {m.kind === 'bookmark' && <div className="chips">{LABELS.map((l) => <button key={l} className="chip" aria-pressed={label === l} onClick={() => setLabel(l)}>{l}</button>)}</div>}
     <textarea className="in" aria-label="メモ" placeholder="メモ" value={text} onChange={(e) => setText(e.target.value)} />
-    <div><Act icon={<Play size={20} />} onClick={() => { void player.load(rec.id).then(() => player.play(Math.max(0, m.t - 3))) }}>この時点から聞く</Act>{m.refId && <Act icon={<FileText size={20} />} onClick={() => go(`ref/${m.refId}`)}>文献を開く</Act>}<Act icon={<ListTree size={20} />} disabled={!text.trim()} onClick={async () => { await addNode(rec, { text: text.trim(), type: label === '決定' ? 'decision' : label === '宿題' ? 'todo' : label === '疑問' ? 'question' : 'issue' }); toast('論点に加えました') }}>論点に加える</Act><Act icon={<Trash2 size={20} />} danger onClick={async () => { await db.marks.delete(m.id); if (m.fileId) await db.files.delete(m.fileId); onClose() }}>削除</Act></div>
+    <div><Act icon={<Play size={20} />} onClick={() => { void player.load(rec.id).then(() => player.play(Math.max(0, m.t - 3))) }}>この時点から聞く</Act>{m.refId && <Act icon={<FileText size={20} />} onClick={() => go(`ref/${m.refId}`)}>文献を開く</Act>}<Act icon={<ListTree size={20} />} disabled={!text.trim()} onClick={async () => { await addNode(rec, { text: text.trim(), type: label === '決定' ? 'decision' : label === '宿題' ? 'todo' : label === '疑問' ? 'question' : 'issue' }); toast('論点に加えました') }}>論点に加える</Act><Act icon={<Trash2 size={20} />} danger onClick={async () => { await db.marks.delete(m.id); if (m.fileId) { await db.files.delete(m.fileId); await delBin([m.fileId]) } onClose() }}>削除</Act></div>
     <button className="btn pri" onClick={done}>保存</button>
   </Sheet>
 }

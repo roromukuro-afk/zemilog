@@ -4,15 +4,16 @@
  *  - 約10分ごと、できるだけ静かな瞬間に独立したファイルへ切り替える
  *  - マイクが止まった区間は必ず検出して記録し、戻ったら自動で録音を再開する
  */
+import { chunksOf, putBin } from '../db/bin'
 import { db, uid, type Gap, type Id, type Part } from '../db/schema'
 import { newRecording } from '../db/ops'
 import { getSettings } from '../db/settings'
+import { isIOS } from '../lib/device'
 import { makeSeekable } from '../lib/media'
 
 const TIMESLICE = 4000
-export const PART_SEC = 600
+export const PART_SEC = Number(import.meta.env.VITE_PART_SEC ?? 600)
 const LOCK = 'zemilog-recording'
-export const isIOS = typeof navigator !== 'undefined' && (/iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1))
 
 export type RecState = 'idle' | 'starting' | 'recording' | 'paused' | 'stopping'
 export interface RecSnapshot {
@@ -119,10 +120,17 @@ class Recorder {
     this.endGap()
     this.set({ state: 'stopping' })
     clearInterval(this.timer)
-    await this.closePart()
-    await finalizeRecording(id, this.snap.gaps)
-    this.cleanup()
-    this.set({ state: 'idle', id: null, interrupted: null })
+    // 後始末で何が起きても、画面を「保存しています」のまま止めない
+    try {
+      await this.closePart().catch((e) => console.error(e))
+      await finalizeRecording(id, this.snap.gaps)
+    } catch (e) {
+      console.error(e)
+      this.set({ error: '録音の仕上げに失敗しました。録った音声は残っているので、アプリを開き直すと復旧します。' })
+    } finally {
+      this.cleanup()
+      this.set({ state: 'idle', id: null, interrupted: null })
+    }
     return id
   }
   dismissGap() { this.set({ lastGap: null }) }
@@ -189,7 +197,7 @@ class Recorder {
   private async rotate() {
     const old = this.live
     try { await this.openPart() } catch (e) { this.live = old; console.warn('区間の切り替えに失敗', e); return }
-    if (old) void this.closePart(old)
+    if (old) void this.closePart(old).catch((e) => console.error(e))
     await this.persist()
   }
   private maintain = async () => {
@@ -323,28 +331,34 @@ class Recorder {
 }
 export const recorder = new Recorder()
 
-/** 断片を1つの再生可能なファイルへまとめる */
+/**
+ * 断片を1つの再生可能なファイルへまとめる。
+ * 途中で失敗しても断片は消さない。まとめられなかった区間は、断片のまま再生・文字起こしに使う。
+ */
 export async function finalizePart(partId: Id) {
   const part = await db.parts.get(partId)
   if (!part || part.state === 'closed') return
-  const chunks = (await db.chunks.where('[partId+seq]').between([partId, 0], [partId, Infinity]).toArray()).sort((a, b) => a.seq - b.seq)
+  const chunks = await chunksOf(partId)
   if (!chunks.length) { await db.parts.delete(partId); return }
-  let blob = new Blob(chunks.map((c) => c.data), { type: part.mime.split(';')[0] || 'audio/webm' })
-  let duration = 0
+  let blob = new Blob(chunks.map((c) => c.data), { type: part.mime.split(';')[0] || 'audio/mp4' })
+  let duration = (chunks.length * TIMESLICE) / 1000
   try {
     const r = await makeSeekable(blob)
-    blob = r.blob; duration = r.duration
+    if (r.duration > 0) { blob = r.blob; duration = r.duration }
+  } catch (e) { console.warn('詰め直しに失敗したため、録音したままの形で保存します', e) }
+  try {
+    await putBin(partId, blob)
+    await db.transaction('rw', db.parts, db.chunks, async () => {
+      await db.parts.update(partId, { state: 'closed', duration, size: blob.size, mime: blob.type })
+      await db.chunks.where('[partId+seq]').between([partId, 0], [partId, Infinity]).delete()
+    })
   } catch (e) {
-    console.warn('詰め直しに失敗したため元データのまま保存します', e)
-    duration = (chunks.length * TIMESLICE) / 1000
+    console.error('区間をまとめられませんでした。断片のまま残します', e)
+    await db.parts.update(partId, { duration, size: blob.size })
   }
-  await db.transaction('rw', db.parts, db.chunks, async () => {
-    await db.parts.update(partId, { state: 'closed', blob, duration, size: blob.size, mime: blob.type })
-    await db.chunks.where('[partId+seq]').between([partId, 0], [partId, Infinity]).delete()
-  })
 }
 async function finalizeRecording(id: Id, gaps?: Gap[], recovered = false) {
-  for (const p of await db.parts.where('recordingId').equals(id).toArray()) await finalizePart(p.id)
+  for (const p of await db.parts.where('recordingId').equals(id).toArray()) await finalizePart(p.id).catch((e) => console.error(e))
   const parts = await db.parts.where('recordingId').equals(id).sortBy('idx')
   const duration = Math.max(0, ...parts.map((p) => p.offset + p.duration))
   const auto = (await getSettings()).autoTranscribe
@@ -367,9 +381,11 @@ export async function importAudio(file: File, o: { pageId: Id | null; title?: st
     pageId: o.pageId, title: o.title || file.name.replace(/\.[^.]+$/, ''), participants: o.participants ?? [], speakerCount: o.speakerCount,
     source: 'import', duration, createdAt: file.lastModified || Date.now(), asr: (await getSettings()).autoTranscribe ? 'queued' : 'none',
   })
+  const partId = uid()
+  await putBin(partId, file)
   await db.transaction('rw', db.recordings, db.parts, async () => {
     await db.recordings.add(rec)
-    await db.parts.add({ id: uid(), recordingId: rec.id, idx: 0, offset: 0, duration, mime: file.type || 'audio/mp4', size: file.size, state: 'closed', blob: new Blob([file], { type: file.type }) })
+    await db.parts.add({ id: partId, recordingId: rec.id, idx: 0, offset: 0, duration, mime: file.type || 'audio/mp4', size: file.size, state: 'closed' })
   })
   return rec.id
 }

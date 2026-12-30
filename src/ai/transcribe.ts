@@ -1,20 +1,23 @@
 /** 文字起こしの進行管理。10分ごとの区間に分け、終わった区間は保存して中断後に続きから再開する */
+import { partBlob } from '../db/bin'
 import { db, uid, type Id, type Recording, type Segment, type Speaker, type Utterance } from '../db/schema'
 import { ancestors } from '../db/ops'
 import { getSettings, type Settings } from '../db/settings'
 import { cluster, cosine, weightedMean } from '../engine/cluster'
 import { embedClips, localTranscribe, stopEngine } from '../engine/client'
 import { FULL_SET, SPEAKER_SET, modelReady } from '../engine/models'
-import { decodeRange, encodeForUpload, releaseDecodeCache, TARGET_SR } from '../lib/media'
+import { decodeRange, encodeForUpload, releaseDecodeCache, TARGET_SR, wavBlob } from '../lib/media'
 import { applyRules, tidy } from '../lib/text'
 import { applyToKnowledge } from './analyze'
-import { geminiTranscribe } from './gemini'
+import { geminiTranscribe, type CloudUtt } from './gemini'
 
 const SEG_SEC = 600
 /** 録音全体で同一人物とみなす類似度 */
 const LINK = 0.5
 /** 登録済みメンバーの声とみなす類似度 */
 const KNOWN = 0.55
+/** 1回の送信の上限（base64 で約1.33倍になり、20MB まで受け付けられる） */
+const MAX_UPLOAD = 13_500_000
 /** Gemini で話者をつなぐときに使う区間あたりの声の長さ */
 const CLIP_SEC = 12
 
@@ -75,11 +78,17 @@ async function run(rec: Recording) {
     try { for (const k of Object.keys(localStorage)) if (k.startsWith('zemilog-try:')) localStorage.removeItem(k) } catch { /* 数えられない環境では何もしない */ }
     if (abort.signal.aborted) return
     console.error(e)
-    await db.recordings.update(rec.id, { asr: 'error', asrError: e instanceof Error ? e.message : String(e), asrStage: undefined })
+    await db.recordings.update(rec.id, { asr: 'error', asrError: explain(e), asrStage: undefined })
   } finally {
     running = null
     void wake?.release().catch(() => {})
   }
+}
+
+const LOW_MEMORY = 'この端末ではメモリが足りず、端末内の文字起こしを終えられませんでした。他のアプリを閉じてやり直すか、設定で Gemini に切り替えるか、データを書き出してパソコンのブラウザーで処理してください。録音は残っています。'
+export function explain(e: unknown): string {
+  const m = e instanceof Error ? e.message : String(e)
+  return /bad_alloc|out of memory|could not allocate|RangeError|memory access out of bounds|ERROR_CODE: 6/i.test(m) ? LOW_MEMORY : m
 }
 
 /** メモリ不足でページごと落ちると、再読み込みのたびに同じ処理で落ち続ける。2回続けて終わらなければ止める */
@@ -88,7 +97,7 @@ function attempt(id: string, n: number) { try { if (n) localStorage.setItem(tryK
 function guard(id: string) {
   let n = 0
   try { n = Number(localStorage.getItem(tryKey(id)) ?? 0) } catch { /* 同上 */ }
-  if (n >= 2) { attempt(id, 0); throw new Error('この端末ではメモリが足りず、端末内の文字起こしを終えられませんでした。他のアプリを閉じてやり直すか、設定で Gemini に切り替えるか、データを書き出してパソコンのブラウザーで処理してください。') }
+  if (n >= 2) { attempt(id, 0); throw new Error(LOW_MEMORY) }
   attempt(id, n + 1)
 }
 
@@ -96,7 +105,7 @@ interface Plan { id: string; partId: Id; offset: number; start: number; end: num
 async function makePlan(recordingId: Id): Promise<Plan[]> {
   const out: Plan[] = []
   for (const p of await db.parts.where('recordingId').equals(recordingId).sortBy('idx')) {
-    if (!p.blob || p.duration < 0.3) continue
+    if (p.duration < 0.3) continue
     // 短い余りは前の区間に含める
     const n = Math.max(1, Math.round(p.duration / SEG_SEC))
     const len = p.duration / n
@@ -107,12 +116,13 @@ async function makePlan(recordingId: Id): Promise<Plan[]> {
 
 async function processSegment(rec: Recording, s: Plan, st: Settings, report: (p: number, stage: string) => void, signal: AbortSignal): Promise<Segment> {
   report(0, '音声を読み込んでいます')
-  const part = (await db.parts.get(s.partId))!
+  const part = (await db.parts.get(s.partId))!, source = await partBlob(part)
+  if (!source) throw new Error('音声データを読み出せませんでした')
   // ファイル内で区切る場合は、前後の静かな位置へ寄せて語の途中で切らない
   const inner0 = s.start > 0.01, inner1 = s.end < part.duration - 0.01
-  const a = inner0 ? await quietCut(part.blob!, s.start, signal) : s.start
-  const b = inner1 ? await quietCut(part.blob!, s.end, signal) : s.end
-  const pcm = await decodeRange(part.blob!, a, b, signal)
+  const a = inner0 ? await quietCut(source, s.start, signal) : s.start
+  const b = inner1 ? await quietCut(source, s.end, signal) : s.end
+  const pcm = await decodeRange(source, a, b, signal)
   const at = s.offset + a
   const base = { id: s.id, recordingId: rec.id, partId: s.partId, start: s.offset + a, end: s.offset + b }
   const hint = rec.speakerCount || (rec.participants.length > 1 ? rec.participants.length : undefined)
@@ -124,10 +134,16 @@ async function processSegment(rec: Recording, s: Plan, st: Settings, report: (p:
     }
   }
   report(0.1, '音声を送信しています')
-  const seconds = pcm.length / TARGET_SR
-  const audio = await encodeForUpload(pcm)
-  report(0.25, '文字に起こしています')
-  const utts = await geminiTranscribe(st.geminiKey, st.geminiAsrModel, audio, seconds, await glossary(rec.pageId), signal)
+  // 1回に送れる大きさには上限があるため、圧縮できない端末では短く区切って送る
+  const words = await glossary(rec.pageId), utts: CloudUtt[] = []
+  const whole = await encodeForUpload(pcm, { blob: source, start: a, end: b })
+  const pieces = Math.ceil(whole.size / MAX_UPLOAD), step = Math.ceil(pcm.length / pieces)
+  for (let i = 0; i < pieces; i++) {
+    const from = i * step, audio = pieces === 1 ? whole : wavBlob(pcm.subarray(from, from + step))
+    report(0.25 + (i / pieces) * 0.6, '文字に起こしています')
+    const got = await geminiTranscribe(st.geminiKey, st.geminiAsrModel, audio, Math.min(step, pcm.length - from) / TARGET_SR, words, signal)
+    utts.push(...got.map((u) => ({ ...u, start: u.start + from / TARGET_SR, end: u.end + from / TARGET_SR, spk: pieces > 1 ? `${i}:${u.spk}` : u.spk })))
+  }
   const labels = [...new Set(utts.map((u) => u.spk))]
   const secs = labels.map((l) => utts.filter((u) => u.spk === l).reduce((t, u) => t + u.end - u.start, 0))
   let centroids: (number[] | null)[] = labels.map(() => null)

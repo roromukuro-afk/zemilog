@@ -20,7 +20,9 @@ export interface Recording {
 /** 録音の実体。長時間でも壊れないよう約10分ごとに独立したファイルへ分ける */
 export interface Part {
   id: Id; recordingId: Id; idx: number; offset: number; duration: number; mime: string; size: number
-  state: 'open' | 'closed'; blob?: Blob
+  state: 'open' | 'closed'
+  /** 以前の版で保存したものだけが持つ。中身は db/bin.ts の partBlob で取り出す */
+  blob?: Blob
 }
 /** 録音中に数秒ごとに書き込む断片。part が閉じると結合して消す */
 export interface Chunk { partId: Id; seq: number; recordingId: Id; data: ArrayBuffer }
@@ -41,7 +43,7 @@ export interface Ref {
   volume: string; issue: string; pages: string; publisher: string; doi: string; url: string; abstract: string
   tags: string[]; status: 'unread' | 'reading' | 'read'; note: string; citeKey: string; fileIds: Id[]; createdAt: number; updatedAt: number
 }
-export interface FileRec { id: Id; name: string; mime: string; size: number; blob: Blob; text: string; createdAt: number }
+export interface FileRec { id: Id; name: string; mime: string; size: number; text: string; createdAt: number; /** 以前の版で保存したものだけが持つ */ blob?: Blob }
 export type NodeType = 'issue' | 'claim' | 'evidence' | 'counter' | 'question' | 'answer' | 'decision' | 'open' | 'todo'
 /** 議論の構造（論点の木） */
 export interface DNode {
@@ -83,6 +85,7 @@ export class ZemiDB extends Dexie {
   docs!: EntityTable<Doc, 'id'>
   settings!: EntityTable<Setting, 'key'>
   segments!: EntityTable<Segment, 'id'>
+  bin!: Table<{ id: Id; seq: number; data: ArrayBuffer }, [string, number]>
   constructor(name = 'zemilog') {
     super(name)
     this.version(1).stores({
@@ -105,6 +108,7 @@ export class ZemiDB extends Dexie {
       settings: 'key',
       segments: 'id, recordingId',
     })
+    this.version(2).stores({ bin: '[id+seq], id' })
   }
 }
 export const db = new ZemiDB()

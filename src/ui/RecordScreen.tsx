@@ -1,6 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { BatteryLow, BookOpen, Bookmark, Camera, Check, ChevronDown, Moon, Pause, Play, Plus, Send, Smartphone, Square, Sun, Upload, X } from 'lucide-react'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { fileBlob } from '../db/bin'
 import { db, uid, type Mark } from '../db/schema'
 import { ancestors } from '../db/ops'
 import { setSetting, useSettings, type Settings } from '../db/settings'
@@ -9,7 +10,8 @@ import { shortCite } from '../lib/bib'
 import { fmtSize, fmtTime } from '../lib/text'
 import { storeFile } from '../lib/files'
 import { BgTest, type Verdict } from '../rec/bgtest'
-import { importAudio, isIOS, recorder } from '../rec/recorder'
+import { isIOS, isStandalone } from '../lib/device'
+import { importAudio, recorder } from '../rec/recorder'
 import { confirmDlg, errText, Field, go, mc, promptDlg, Sheet, Switch, toast, useBlobUrl } from './kit'
 import { PagePicker } from './PageView'
 import { player } from '../rec/player'
@@ -61,6 +63,7 @@ function Setup({ query }: { query: URLSearchParams }) {
         {st.consentNote && !importing && <p className="note row"><span className="grow">録音することを参加者全員に伝え、了承を得てから始めてください。</span><button className="ib" aria-label="この案内を今後表示しない" onClick={() => setSetting('consentNote', false)}><X size={18} /></button></p>}
         <input ref={file} type="file" hidden multiple accept="audio/*,video/mp4,video/webm,.m4a,.mp3,.wav,.ogg,.webm,.aac,.flac" onChange={(e) => { void load([...(e.target.files ?? [])]); e.target.value = '' }} />
         {importing ? <button className="btn pri full" disabled={!!busy} onClick={() => file.current?.click()}><Upload size={19} />{busy || '音声ファイルを選ぶ'}</button> : <button className="btn full" disabled={!!busy} onClick={() => file.current?.click()}><Upload size={18} />録音済みの音声を取り込む</button>}
+        {isIOS && importing && <div className="note"><b>ボイスメモから取り込むには</b><ol className="steps"><li>ボイスメモで録音を選び、「…」を押す</li><li>「“ファイル”に保存」を選ぶ</li><li>ここに戻って「音声ファイルを選ぶ」から選ぶ</li></ol><span className="sub">ボイスメモは画面を消しても録音が続くので、長時間の録音にはこの方法が確実です。</span></div>}
         <p className="tiny">{hours !== null && hours < 5 && <b className="err">空き容量が少なく、録音できるのは約{Math.max(0, hours).toFixed(1)}時間です。<br /></b>}録音は数秒ごとに端末へ保存されます。途中でブラウザーが落ちても、直前までの音声が残ります。</p>
       </main>
       {!importing && <div className="startbar"><button className="btn red full" disabled={!!busy} onClick={start}>{busy || '録音を始める'}</button></div>}
@@ -128,7 +131,7 @@ function Live() {
       <p className="sub" style={{ overflowWrap: 'anywhere' }}>{rec?.title}</p>
       <div className="clock"><Clock /></div>
       {dark ? <div className="wave" /> : <Wave />}
-      {s.interrupted && <p className="note warn" role="alert">マイクが止まっています（{s.interrupted}）。この画面を開いたままにすると自動で再開します。</p>}
+      {s.interrupted && <p className="note warn" role="alert">マイクが止まっています（{s.interrupted}）。この画面を開いたままにすると自動で再開します。{isIOS && '再開しないときは、いったん終わってアプリを開き直してください。それでも録れなければ、iPhoneを再起動すると直ることがあります。'}</p>}
       {s.keepOpen && !s.wake && s.state === 'recording' && <p className="note warn">この端末では、画面が自動で消えるのを止められませんでした。{isIOS ? '「設定」>「画面表示と明るさ」>「自動ロック」を「なし」' : '端末の設定で「画面の自動消灯」を最長'}にしてから録音してください。</p>}
       {low && <p className="note warn row"><BatteryLow size={20} /><span className="grow">電池が残り{Math.round(s.battery!.level * 100)}%です。充電しながら録音してください。</span></p>}
       {!s.interrupted && s.silent && <p className="note warn" role="alert">音が入っていません。マイクがふさがれていないか確認してください。</p>}
@@ -150,7 +153,7 @@ function Live() {
 }
 export function MarkRow({ m, onClick }: { m: Mark; onClick?: () => void }) {
   const f = useLiveQuery(() => (m.fileId ? db.files.get(m.fileId) : undefined), [m.fileId])
-  const url = useBlobUrl(f?.blob)
+  const url = useBlobUrl(useLiveQuery(() => (f ? fileBlob(f) : undefined), [f?.id]))
   return <li className="mr" onClick={onClick}><span className="num sub" style={{ minWidth: 48 }}>{fmtTime(m.t)}</span>{m.kind === 'bookmark' && <Bookmark size={17} fill="currentColor" style={{ marginTop: 5, color: 'var(--m4)' }} />}<span className="grow" style={{ overflowWrap: 'anywhere' }}>{m.kind === 'memo' ? '' : <b>{m.label} </b>}{m.text}{url && <img className="photo" style={{ maxHeight: 130, display: 'block', marginTop: 4 }} src={url} alt="録音中に撮った写真" />}</span></li>
 }
 function PickRef({ onClose, pick }: { onClose: () => void; pick: (id: string, label: string) => void }) {
@@ -194,7 +197,7 @@ function ModePick({ st }: { st: Settings }) {
       <button role="radio" aria-checked={!off} onClick={() => setSetting('recMode', 'open')}><Sun size={22} /><span className="grow"><b>開きっぱなしで録る</b><br /><span className="tiny">画面はつけたまま。さわらないと自動で暗くなり、電池を節約します</span></span>{!off && <Check size={20} />}</button>
       {!isIOS && <button role="radio" aria-checked={off} onClick={() => (ok ? setSetting('recMode', 'off') : setTest(true))}><Smartphone size={22} /><span className="grow"><b>画面を消して録る</b><br /><span className="tiny">{ok ? `この端末で${Math.round(st.bgTest!.sec)}秒間録れることを確認済み` : st.bgTest ? 'この端末では録音が止まりました。もう一度テストできます' : '先に、この端末で録れるかをテストします（約30秒）'}</span></span>{off && <Check size={20} />}</button>}
     </div>
-    {isIOS && <p className="tiny">iPhone・iPadは、画面を消したり別のアプリに切り替えたりするとマイクが止まる仕組みです。録音中はこの画面を開いたままにしてください。充電しながら「おやすみモード」にしておくと、着信や通知で途切れにくくなります。</p>}
+    {isIOS && <p className="tiny">{!isStandalone && <b>ホーム画面に追加してから使うと、録音データが消えにくくなります。<br /></b>}iPhone・iPadは、画面を消したり別のアプリに切り替えたりするとマイクが止まる仕組みです。録音中はこの画面を開いたままにしてください。充電しながら「おやすみモード」にしておくと、着信や通知で途切れにくくなります。</p>}
     {!off && <label className="row" style={{ minHeight: 44 }}><span className="grow">さわらないときは自動で暗くする</span><Switch label="さわらないときは自動で暗くする" on={st.autoDim} set={(v) => setSetting('autoDim', v)} /></label>}
     {note && <label className="row" style={{ minHeight: 44 }}><span className="grow">録音が止まったら通知で知らせる</span><Switch label="録音が止まったら通知で知らせる" on={st.notifyStop} set={(v) => { void ask(v) }} /></label>}
     {ok && <button className="act" style={{ minHeight: 44 }} onClick={() => setTest(true)}>画面を消すテストをやり直す</button>}

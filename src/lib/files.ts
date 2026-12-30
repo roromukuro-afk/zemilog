@@ -1,5 +1,6 @@
 /** 資料ファイルの取り込み。PDF と Word は本文を抜き出して検索と知識のつながりに使う */
 import type { PDFDocumentProxy } from 'pdfjs-dist'
+import { putBin } from '../db/bin'
 import { db, uid, type Id } from '../db/schema'
 
 export const isPdf = (m: string, n = '') => m === 'application/pdf' || /\.pdf$/i.test(n)
@@ -61,7 +62,8 @@ export async function storeFile(f: File | Blob, name = (f as File).name || 'フ�
     else if (/\.doc$/i.test(name)) warning = '旧形式の Word（.doc）は保存のみ対応です。本文検索と表示には .docx で保存し直してください'
   } catch (e) { console.warn(e); warning = 'ファイルは保存しましたが、本文を読み取れませんでした' }
   const id = uid()
-  await db.files.add({ id, name, mime: blob.type || (isPdf('', name) ? 'application/pdf' : f.type), size: blob.size, blob: new Blob([await blob.arrayBuffer()], { type: blob.type }), text: text.slice(0, 1_500_000), createdAt: Date.now() })
+  await putBin(id, blob)
+  await db.files.add({ id, name, mime: blob.type || (isPdf('', name) ? 'application/pdf' : f.type), size: blob.size, text: text.slice(0, 1_500_000), createdAt: Date.now() })
   return { id, title: goodTitle(title) ? title : '', author, first, warning }
 }
 const goodTitle = (t: string) => t.trim().length > 5 && !/^(untitled|microsoft word|.*\.(docx?|pdf|tex|dvi|indd))/i.test(t.trim())

@@ -21,21 +21,35 @@ export async function probeDuration(blob: Blob): Promise<number> {
   return (await decodeWithWebAudio(blob)).length / TARGET_SR
 }
 
-/** MediaRecorder の出力は長さや索引を持たないため、再圧縮なしで詰め直して頭出しできるようにする */
-export async function makeSeekable(blob: Blob): Promise<{ blob: Blob; duration: number }> {
-  const { Input, BlobSource, ALL_FORMATS, Output, BufferTarget, Conversion, WebMOutputFormat, Mp4OutputFormat, OggOutputFormat } = await mb()
-  const input = new Input({ source: new BlobSource(blob), formats: ALL_FORMATS })
-  try {
-    const mp4 = blob.type.includes('mp4'), ogg = blob.type.includes('ogg')
-    const target = new BufferTarget()
-    const output = new Output({ format: mp4 ? new Mp4OutputFormat({ fastStart: 'in-memory' }) : ogg ? new OggOutputFormat() : new WebMOutputFormat(), target })
-    const conv = await Conversion.init({ input, output, showWarnings: false })
-    if (!conv.isValid) throw new Error('変換できない形式です')
-    await conv.execute()
-    const out = new Blob([target.buffer!], { type: blob.type.split(';')[0] })
-    return { blob: out, duration: await probeDuration(out) }
-  } finally { input.dispose() }
+/** 圧縮済みの音声を順に書き出す。時刻が前後する断片（Safari は停止時に作ることがある）は、捨てずに後ろへずらす */
+async function copyPackets(src: { blob: Blob; offset: number }[], kind: 'mp4' | 'ogg' | 'webm'): Promise<{ blob: Blob; duration: number }> {
+  const { Output, BufferTarget, Mp4OutputFormat, OggOutputFormat, WebMOutputFormat, EncodedPacketSink, EncodedAudioPacketSource } = await mb()
+  const target = new BufferTarget()
+  const output = new Output({ format: kind === 'mp4' ? new Mp4OutputFormat({ fastStart: 'in-memory' }) : kind === 'ogg' ? new OggOutputFormat() : new WebMOutputFormat(), target })
+  let out: InstanceType<typeof EncodedAudioPacketSource> | null = null
+  let next = 0
+  for (const { blob, offset } of src) {
+    const t = await openTrack(blob)
+    if (!t) continue
+    try {
+      const codec = (await t.track.getCodec()) as AudioCodec | null, config = await t.track.getDecoderConfig()
+      if (!codec) continue
+      if (!out) { out = new EncodedAudioPacketSource(codec); output.addAudioTrack(out); await output.start() }
+      for await (const p of new EncodedPacketSink(t.track).packets()) {
+        const ts = Math.max(next, offset + p.timestamp)
+        await out.add(p.clone({ timestamp: ts }), { decoderConfig: config ?? undefined })
+        next = ts + p.duration
+      }
+    } finally { t.close() }
+  }
+  if (!out) throw new Error('音声が見つかりません')
+  await output.finalize()
+  return { blob: new Blob([target.buffer!], { type: `audio/${kind}` }), duration: next }
 }
+const kindOf = (type: string) => (/mp4|m4a|aac/.test(type) ? 'mp4' : type.includes('ogg') ? 'ogg' : 'webm')
+
+/** MediaRecorder の出力は長さや索引を持たないため、再圧縮なしで詰め直して頭出しできるようにする */
+export const makeSeekable = (blob: Blob) => copyPackets([{ blob, offset: 0 }], kindOf(blob.type))
 
 /** 任意レートのモノラル音声を、低域通過つきで 16kHz へ逐次変換する */
 export class Resampler {
@@ -145,50 +159,51 @@ export function wavBlob(x: Float32Array, sr = TARGET_SR): Blob {
   return new Blob([b.buffer], { type: 'audio/wav' })
 }
 
-/** クラウドへ送る音声。Ogg Opus にできれば通信量は WAV の約1/8 */
-export async function encodeForUpload(x: Float32Array): Promise<Blob> {
-  const { canEncodeAudio, Output, OggOutputFormat, BufferTarget, AudioSampleSource, AudioSample } = await mb()
-  if (!(await canEncodeAudio('opus', { numberOfChannels: 1, sampleRate: TARGET_SR, bitrate: 32000 }).catch(() => false))) return wavBlob(x)
-  const target = new BufferTarget()
-  const output = new Output({ format: new OggOutputFormat(), target })
-  const src = new AudioSampleSource({ codec: 'opus', bitrate: 32000 })
-  output.addAudioTrack(src)
-  await output.start()
-  for (let i = 0; i < x.length; i += TARGET_SR) {
-    const s = new AudioSample({ data: x.slice(i, i + TARGET_SR), format: 'f32', numberOfChannels: 1, sampleRate: TARGET_SR, timestamp: i / TARGET_SR })
-    await src.add(s); s.close()
+/**
+ * クラウドへ送る音声。通信量の少ない順に、Ogg Opus → 録音形式のままの AAC → WAV を選ぶ。
+ * iPhone（iOS 25 以前）は音声の圧縮ができないため、録音済みの AAC を再圧縮せずに切り出す。
+ */
+export async function encodeForUpload(x: Float32Array, src?: { blob: Blob; start: number; end: number }): Promise<Blob> {
+  const { canEncodeAudio, Output, OggOutputFormat, AdtsOutputFormat, BufferTarget, AudioSampleSource, AudioSample, EncodedPacketSink, EncodedAudioPacketSource } = await mb()
+  if (typeof AudioEncoder !== 'undefined' && (await canEncodeAudio('opus', { numberOfChannels: 1, sampleRate: TARGET_SR, bitrate: 32000 }).catch(() => false))) {
+    const target = new BufferTarget()
+    const output = new Output({ format: new OggOutputFormat(), target })
+    const s = new AudioSampleSource({ codec: 'opus', bitrate: 32000 })
+    output.addAudioTrack(s)
+    await output.start()
+    for (let i = 0; i < x.length; i += TARGET_SR) {
+      const a = new AudioSample({ data: x.slice(i, i + TARGET_SR), format: 'f32', numberOfChannels: 1, sampleRate: TARGET_SR, timestamp: i / TARGET_SR })
+      await s.add(a); a.close()
+    }
+    await output.finalize()
+    return new Blob([target.buffer!], { type: 'audio/ogg' })
   }
-  await output.finalize()
-  return new Blob([target.buffer!], { type: 'audio/ogg' })
+  if (src) {
+    const t = await openTrack(src.blob).catch(() => null)
+    try {
+      if (t && (await t.track.getCodec()) === 'aac') {
+        const target = new BufferTarget()
+        const output = new Output({ format: new AdtsOutputFormat(), target })
+        const s = new EncodedAudioPacketSource('aac'), config = await t.track.getDecoderConfig()
+        output.addAudioTrack(s)
+        await output.start()
+        let n = 0
+        for await (const p of new EncodedPacketSink(t.track).packets()) {
+          if (p.timestamp + p.duration <= src.start) continue
+          if (p.timestamp >= src.end) break
+          await s.add(p.clone({ timestamp: Math.max(0, p.timestamp - src.start) }), { decoderConfig: config ?? undefined }); n++
+        }
+        await output.finalize()
+        if (n) return new Blob([target.buffer!], { type: 'audio/aac' })
+      }
+    } catch (e) { console.warn('AAC のまま切り出せなかったため WAV で送ります', e) } finally { t?.close() }
+  }
+  return wavBlob(x)
 }
 
 /** 分割された録音を、再圧縮なしで1つのファイルにつなぐ */
 export async function joinParts(parts: { blob: Blob; offset: number }[]): Promise<Blob> {
-  if (parts.length === 1) return parts[0].blob
-  const { Output, BufferTarget, Mp4OutputFormat, WebMOutputFormat, EncodedPacketSink, EncodedAudioPacketSource } = await mb()
-  const target = new BufferTarget()
-  const mp4 = parts[0].blob.type.includes('mp4')
-  const output = new Output({ format: mp4 ? new Mp4OutputFormat({ fastStart: 'in-memory' }) : new WebMOutputFormat(), target })
-  let src: InstanceType<typeof EncodedAudioPacketSource> | null = null
-  let last = -1
-  for (const p of parts) {
-    const t = await openTrack(p.blob)
-    if (!t) continue
-    try {
-      const codec = (await t.track.getCodec()) as AudioCodec
-      const config = await t.track.getDecoderConfig()
-      if (!src) { src = new EncodedAudioPacketSource(codec); output.addAudioTrack(src); await output.start() }
-      for await (const pk of new EncodedPacketSink(t.track).packets()) {
-        const ts = p.offset + pk.timestamp
-        if (ts <= last) continue // 区間の継ぎ目で重なった分は捨てる
-        last = ts
-        await src.add(pk.clone({ timestamp: ts }), { decoderConfig: config ?? undefined })
-      }
-    } finally { t.close() }
-  }
-  if (!src) throw new Error('音声が見つかりません')
-  await output.finalize()
-  return new Blob([target.buffer!], { type: mp4 ? 'audio/mp4' : 'audio/webm' })
+  return parts.length === 1 ? parts[0].blob : (await copyPackets(parts, kindOf(parts[0].blob.type))).blob
 }
 export const extFor = (mime: string) =>
   mime.includes('mp4') || mime.includes('m4a') ? 'm4a' : mime.includes('webm') ? 'webm' : mime.includes('ogg') ? 'ogg' : mime.includes('mpeg') ? 'mp3' : mime.includes('wav') ? 'wav' : 'audio'

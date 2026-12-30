@@ -52,9 +52,21 @@ test('マイクが止まった区間を記録し、自動で再開する', async
   // iPhone の画面ロックと同じ mute → unmute を起こす
   await page.evaluate(() => { const t = (window as any).__s.at(-1).getAudioTracks()[0]; t.dispatchEvent(new Event('mute')) }); await expect(page.getByRole('alert')).toContainText('マイクが止まっています'); await page.waitForTimeout(2500)
   await page.evaluate(() => { const t = (window as any).__s.at(-1).getAudioTracks()[0]; t.dispatchEvent(new Event('unmute')) }); await expect(page.getByText(/は録音できていません/)).toBeVisible(); await page.screenshot({ path: 'shots/gap.png' })
+  await page.waitForTimeout(1500)
   // 切断 → 自動で取り直す
   await page.evaluate(() => { const t = (window as any).__s.at(-1).getAudioTracks()[0]; t.stop(); t.dispatchEvent(new Event('ended')) }); await expect.poll(() => page.evaluate(() => (window as any).__s.length)).toBe(2); await page.waitForTimeout(2000)
   await page.getByRole('button', { name: '終わる' }).click(); await page.getByRole('dialog').getByRole('button', { name: '終わる' }).click(); await expect(page.locator('.play')).toBeVisible()
-  const [rec] = await rows(page, 'recordings'), parts = await rows(page, 'parts'); expect(rec.gaps[0].end - rec.gaps[0].start).toBeGreaterThan(2); expect(parts.length).toBeGreaterThanOrEqual(3); await expect(page.getByText('録音できていない区間')).toBeVisible()
+  const [rec] = await rows(page, 'recordings'), parts = (await rows(page, 'parts')).sort((a, b) => a.idx - b.idx);  expect(rec.gaps[0].end - rec.gaps[0].start).toBeGreaterThan(2); expect(parts.length).toBeGreaterThanOrEqual(3); await expect(page.getByText('録音できていない区間')).toBeVisible()
+  await c.close()
+})
+
+test('仕上げの保存に失敗しても、録音は残って再生できる', async () => {
+  const { c, page } = await launch(profile())
+  // まとめたファイルの保存だけを失敗させる（iPhone の Safari で起こりうる）
+  await page.addInitScript(() => { const put = IDBObjectStore.prototype.put; IDBObjectStore.prototype.put = function (...a: any) { if (this.name === 'bin') throw new DOMException('Error preparing Blob/File data', 'UnknownError'); return put.apply(this, a) } })
+  await start(page); await page.waitForTimeout(6000)
+  await page.getByRole('button', { name: '終わる' }).click(); await page.getByRole('dialog').getByRole('button', { name: '終わる' }).click(); await expect(page.locator('.play')).toBeVisible()
+  const [rec] = await rows(page, 'recordings'), [part] = await rows(page, 'parts'); expect(rec.status).toBe('saved'); expect(part.state).toBe('open'); expect((await rows(page, 'chunks')).length).toBeGreaterThan(0)
+  await page.getByRole('button', { name: '再生', exact: true }).click(); await expect.poll(async () => Number(await page.locator('.strip').getAttribute('aria-valuenow'))).toBeGreaterThanOrEqual(2)
   await c.close()
 })

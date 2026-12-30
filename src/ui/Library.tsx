@@ -2,6 +2,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { BookOpen, ChevronLeft, Copy, ExternalLink, File as FileI, FileText, Globe, Image as ImageI, Link2, MoreHorizontal, Pencil, Plus, Share2, Trash2, Upload } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
+import { fileBlob } from '../db/bin'
 import { db, type FileRec, type Ref } from '../db/schema'
 import { ancestors, deleteRef, emptyRef } from '../db/ops'
 import { linkRef } from '../ai/analyze'
@@ -129,14 +130,14 @@ export function FileView({ id }: { id: string }) {
   const f = useLiveQuery(async () => (await db.files.get(id)) ?? null, [id])
   if (f === undefined) return <div className="app" />
   if (!f) return <div className="app"><p className="empty">ファイルが見つかりません。</p></div>
-  return <div className="app"><header className="top"><button className="ib" aria-label="戻る" onClick={() => back('refs')}><ChevronLeft size={24} /></button><h1 className="t" style={{ fontSize: 16 }}>{f.name}</h1><button className="ib" aria-label="共有・保存" onClick={() => shareOrSave(f.blob, f.name)}><Share2 size={20} /></button></header>
+  return <div className="app"><header className="top"><button className="ib" aria-label="戻る" onClick={() => back('refs')}><ChevronLeft size={24} /></button><h1 className="t" style={{ fontSize: 16 }}>{f.name}</h1><button className="ib" aria-label="共有・保存" onClick={() => fileBlob(f).then((b) => shareOrSave(b, f.name))}><Share2 size={20} /></button></header>
     <main className="pad">{isPdf(f.mime, f.name) ? <PdfView f={f} /> : isImage(f.mime) ? <Img f={f} /> : isDocx(f.mime, f.name) ? <DocxView f={f} /> : f.text ? <pre style={{ whiteSpace: 'pre-wrap', font: 'inherit' }}>{f.text}</pre> : <p className="empty">この形式は表示できません。右上のボタンから別のアプリで開けます。</p>}</main></div>
 }
-const Img = ({ f }: { f: FileRec }) => { const u = useBlobUrl(f.blob); return u ? <img className="photo" src={u} alt={f.name} /> : null }
-function DocxView({ f }: { f: FileRec }) { const [h, setH] = useState<string | null>(null); useEffect(() => { docxHtml(f.blob).then(setH, () => setH('<p>このファイルは表示できませんでした。</p>')) }, [f.id]); return h === null ? <p className="empty">読み込んでいます</p> : <div className="md" dangerouslySetInnerHTML={{ __html: h }} /> }
+const Img = ({ f }: { f: FileRec }) => { const u = useBlobUrl(useLiveQuery(() => fileBlob(f), [f.id])); return u ? <img className="photo" src={u} alt={f.name} /> : null }
+function DocxView({ f }: { f: FileRec }) { const [h, setH] = useState<string | null>(null); useEffect(() => { fileBlob(f).then(docxHtml).then(setH, () => setH('<p>このファイルは表示できませんでした。</p>')) }, [f.id]); return h === null ? <p className="empty">読み込んでいます</p> : <div className="md" dangerouslySetInnerHTML={{ __html: h }} /> }
 function PdfView({ f }: { f: FileRec }) {
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null), [err, setErr] = useState('')
-  useEffect(() => { let d: PDFDocumentProxy | null = null, gone = false; openPdf(f.blob).then((x) => { d = x; if (gone) void x.loadingTask.destroy(); else setDoc(x) }, (e) => setErr((e as Error).name === 'PasswordException' ? 'パスワード付きのPDFは表示できません。' : 'このPDFを開けませんでした。')); return () => { gone = true; void d?.loadingTask.destroy() } }, [f.id])
+  useEffect(() => { let d: PDFDocumentProxy | null = null, gone = false; fileBlob(f).then(openPdf).then((x) => { d = x; if (gone) void x.loadingTask.destroy(); else setDoc(x) }, (e) => setErr((e as Error).name === 'PasswordException' ? 'パスワード付きのPDFは表示できません。' : 'このPDFを開けませんでした。')); return () => { gone = true; void d?.loadingTask.destroy() } }, [f.id])
   if (err) return <p className="empty">{err}</p>
   return doc ? <>{Array.from({ length: doc.numPages }, (_, i) => <PdfPage key={i} doc={doc} n={i + 1} />)}</> : <p className="empty">読み込んでいます</p>
 }

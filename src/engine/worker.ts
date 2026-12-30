@@ -3,7 +3,7 @@ import * as ort from 'onnxruntime-web/wasm'
 import { diarize, toChunks, type Turn } from './diarize'
 import { senseVoiceFeatures, speakerFeatures } from './fbank'
 import { ctcDecode, parseTokens } from './ctc'
-import { MODELS, readModel } from './models'
+import { MODELS, modelReady, readModel } from './models'
 import cmvn from './cmvn.json'
 
 export type Req =
@@ -57,6 +57,8 @@ self.onmessage = async (e: MessageEvent<Req>) => {
     if (q.op === 'init') {
       ort.env.wasm.wasmPaths = q.wasm
       ort.env.wasm.numThreads = q.threads
+      // いちばん小さいモデルを先に開き、起動できない端末をここで見分ける
+      if (await modelReady([MODELS.seg])) seg ??= await make(MODELS.seg)
       send({ ok: true })
     } else if (q.op === 'transcribe') {
       const x = q.pcm
