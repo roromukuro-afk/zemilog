@@ -1,5 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import { Bookmark, Captions, Check, ChevronLeft, Download, FileText, FolderInput, GitBranch, ListTree, Merge, MoreHorizontal, NotebookPen, Pause, Pencil, Play, Plus, RotateCcw, RotateCw, Scissors, Share2, Sparkles, Trash2, Users } from 'lucide-react'
+import { Bookmark, Captions, Check, ChevronLeft, Download, FileText, FolderInput, GitBranch, ListTree, Merge, MessageCircle, MoreHorizontal, NotebookPen, Pause, Pencil, Play, Plus, RotateCcw, RotateCw, Scissors, Share2, Sparkles, Trash2, Users } from 'lucide-react'
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { partBlob } from '../db/bin'
 import { db, uid, type Mark, type Recording, type Speaker, type Utterance } from '../db/schema'
@@ -14,6 +14,7 @@ import { shareOrSave } from '../lib/files'
 import { extFor, joinParts } from '../lib/media'
 import { applyRules, findSuspects, fmtDate, fmtDur, fmtTime, learnable, replacements, stripFillers, type Replacement, type Suspect } from '../lib/text'
 import { player } from '../rec/player'
+import { ClaudeSheet } from './Claude'
 import { MakeDoc } from './DocView'
 import { AddNodeSheet, addNode, NodeTree } from './Nodes'
 import { PagePicker } from './PageView'
@@ -27,7 +28,7 @@ type Tab = 'text' | 'marks' | 'nodes' | 'docs'
 export function RecordingView({ id, query }: { id: string; query: URLSearchParams }) {
   const st = useSettings(), task = useTask()
   const [tab, setTab] = useState<Tab>((query.get('tab') as Tab) || 'text')
-  const [menu, setMenu] = useState(false), [move, setMove] = useState(false), [people, setPeople] = useState(false), [making, setMaking] = useState(false), [adding, setAdding] = useState(false), [subs, setSubs] = useState(false)
+  const [menu, setMenu] = useState(false), [move, setMove] = useState(false), [people, setPeople] = useState(false), [making, setMaking] = useState(false), [adding, setAdding] = useState(false), [subs, setSubs] = useState(false), [talk, setTalk] = useState(false)
   const rec = useLiveQuery(async () => (await db.recordings.get(id)) ?? null, [id])
   const utts = useLiveQuery(() => db.utterances.where('recordingId').equals(id).sortBy('start'), [id])
   const marks = useLiveQuery(() => db.marks.where('recordingId').equals(id).sortBy('t'), [id], [])
@@ -85,11 +86,12 @@ export function RecordingView({ id, query }: { id: string; query: URLSearchParam
       {menu && <Sheet title={rec.title} onClose={() => setMenu(false)}><div>
         <Act icon={<Pencil size={20} />} onClick={async () => { setMenu(false); const t = await promptDlg('題名を変える', '題名', rec.title); if (t) await db.recordings.update(id, { title: t }) }}>題名を変える</Act>
         <Act icon={<FolderInput size={20} />} onClick={() => { setMenu(false); setMove(true) }}>別のテーマへ移す</Act>
-        <Act icon={<Share2 size={20} />} disabled={!utts.length} onClick={exportText}>文字起こしを書き出す</Act><Act icon={<Captions size={20} />} disabled={!utts.length} onClick={() => { setMenu(false); setSubs(true) }}>字幕を書き出す</Act><Act icon={<Download size={20} />} onClick={exportAudio}>音声を書き出す</Act>
+        <Act icon={<Share2 size={20} />} disabled={!utts.length} onClick={exportText}>文字起こしを書き出す</Act><Act icon={<Captions size={20} />} disabled={!utts.length} onClick={() => { setMenu(false); setSubs(true) }}>字幕を書き出す</Act><Act icon={<MessageCircle size={20} />} disabled={!utts.length} onClick={() => { setMenu(false); setTalk(true) }}>Claudeに渡して相談する</Act><Act icon={<Download size={20} />} onClick={exportAudio}>音声を書き出す</Act>
         <Act icon={<RotateCw size={20} />} disabled={busy || rec.status !== 'saved'} onClick={again}>文字起こしをやり直す</Act>
         <Act icon={<Trash2 size={20} />} danger disabled={rec.status !== 'saved'} onClick={remove}>録音を削除</Act>
       </div></Sheet>}
       {move && <PagePicker title="移動先のテーマ" pages={pages} none="未分類" onClose={() => setMove(false)} onPick={async (p) => { await moveRecording(id, p); setMove(false); toast('移動しました') }} />}
+      {talk && <ClaudeSheet scope={{ recordingId: id }} name={rec.title} onClose={() => setTalk(false)} />}
       {subs && <SubtitleSheet rec={rec} utts={utts} onClose={() => setSubs(false)} />}
       {people && <SpeakersSheet rec={rec} onClose={() => setPeople(false)} />}
       {making && <MakeDoc scope={{ recordingId: id }} onClose={() => setMaking(false)} />}

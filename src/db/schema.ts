@@ -103,6 +103,8 @@ export class ZemiDB extends Dexie {
   highlights!: EntityTable<Highlight, 'id'>
   evolutions!: EntityTable<Evolution, 'id'>
   reviews!: EntityTable<Review, 'id'>
+  /** Claude アプリに手渡しで頼んでいる依頼と、預かった返事（バックアップには含めない） */
+  chats!: EntityTable<{ id: string; title: string; text: string; schema: object; route: string; at: number; reply?: string }, 'id'>
   trash!: EntityTable<import('./trash').TrashItem, 'id'>
   bin!: Table<{ id: Id; seq: number; data: ArrayBuffer }, [string, number]>
   constructor(name = 'zemilog') {
@@ -131,6 +133,7 @@ export class ZemiDB extends Dexie {
     this.version(3).stores({ trash: 'id, at' })
     this.version(4).stores({ highlights: 'id, fileId' })
     this.version(5).stores({ evolutions: 'id', reviews: 'id, pageId, updatedAt' })
+    this.version(6).stores({ chats: 'id, at' })
   }
 }
 export const db = new ZemiDB()

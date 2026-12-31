@@ -8,7 +8,7 @@ import { arr, askJson, obj, oneOf, str } from './llm'
 
 export async function testText(signal?: AbortSignal): Promise<string> {
   const r = await askJson<{ items: { type: string; text: string }[] }>({
-    signal, effort: 'low', system: 'あなたは研究会の書記です。日本語で答えてください。',
+    about: '動作の確認', signal, effort: 'low', system: 'あなたは研究会の書記です。日本語で答えてください。',
     prompt: '次の会話から、宿題と決定を1つずつ取り出してください。\n[0] 佐藤: 二つの条件を比較することにしましょう。\n[1] 鈴木: 質問紙の案は来週までに作っておきます。',
     schema: obj({ items: arr(obj({ type: oneOf('decision', 'todo'), text: str() })) }),
   })

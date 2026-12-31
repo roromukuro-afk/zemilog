@@ -28,7 +28,7 @@ function ReadText({ f }: { f: FileRec }) {
   const st = useSettings(), t = useTask(), ai = llmReady(st), d = useDraft(f.text, (text) => { void db.files.update(f.id, { text }) }), pdf = isPdf(f.mime, f.name)
   const run = (e: Engine) => t.run('読み取りを始めています', async (signal, say) => { const n = await readFile(f, e, say, signal); toast(n ? `${n}字を読み取りました。検索でも見つかります` : '文字は見つかりませんでした') })
   return <section className="col" style={{ margin: '18px 0' }}><h2>{pdf ? 'PDFの文字' : '画像の文字'}</h2><Busy t={t} />
-    {!t.busy && <div className="row wrap"><button className="btn sm" onClick={() => run('local')}><ScanText size={17} />{f.text ? '読み取り直す' : '文字を読み取る'}</button>{ai && <button className="btn sm" onClick={() => run('ai')}><Sparkles size={16} />AIで読み取る</button>}</div>}
+    {!t.busy && <div className="row wrap"><button className="btn sm" onClick={() => run('local')}><ScanText size={17} />{f.text ? '読み取り直す' : '文字を読み取る'}</button>{ai && !(st.llm === 'chat' && pdf) && <button className="btn sm" onClick={() => run('ai')}><Sparkles size={16} />AIで読み取る</button>}</div>}
     <p className="tiny">端末の中だけで読み取り、手書きにも対応しています。崩した字は間違えることがあるので、必要なら直してください。{ai && 'AIを使うと、画像が外部に送信されます。'}</p>
     {(f.text || d.v) && !pdf && <textarea className="in" rows={8} aria-label="読み取った文字" value={d.v} onChange={(e) => d.set(e.target.value)} onBlur={d.flush} />}
   </section>

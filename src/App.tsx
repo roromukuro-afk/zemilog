@@ -6,6 +6,7 @@ import { Home, Unfiled } from './ui/Home'
 import { PageView } from './ui/PageView'
 import { Clock, RecordScreen, useRec } from './ui/RecordScreen'
 import { RecordingView } from './ui/RecordingView'
+import { HandoffHost } from './ui/Claude'
 import { FileView } from './ui/Files'
 import { Library, RefView } from './ui/Library'
 import { ReviewView } from './ui/Review'
@@ -34,6 +35,6 @@ export function App() {
     {!(a === 'rec' && live) && <nav className="tabs" aria-label="メニュー"><div>
       <a href="#/" aria-current={cur(['', 'p', 'r', 'd', 'unfiled', 'marks'])}><FolderTree size={22} />テーマ</a><a href="#/refs" aria-current={cur(['refs', 'ref', 'file', 'review'])}><BookOpen size={22} />文献</a><a className="mic" href={a === 'p' && !live ? `#/rec?page=${b}` : '#/rec'} aria-label={live ? '録音画面へ' : '録音する'}><i><Mic size={25} /></i>録音</a><a href="#/graph" aria-current={cur(['graph'])}><Waypoints size={22} />つながり</a><a href="#/search" aria-current={cur(['search'])}><SearchI size={22} />検索</a>
     </div></nav>}
-    <AskHost /><Toasts />
+    <HandoffHost /><AskHost /><Toasts />
   </>
 }

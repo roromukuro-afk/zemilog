@@ -4,7 +4,8 @@ import { db } from './schema'
 export interface Settings {
   engine: 'local' | 'gemini'
   autoTranscribe: boolean
-  llm: 'none' | 'claude' | 'gemini'
+  /** chat は、キーを使わず利用者の Claude アプリに手渡しで頼む */
+  llm: 'none' | 'chat' | 'claude' | 'gemini'
   geminiKey: string; claudeKey: string
   geminiAsrModel: string; geminiModel: string; claudeModel: string
   micMode: 'room' | 'near'

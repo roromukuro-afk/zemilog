@@ -4,7 +4,7 @@ import { ancestors, speakerName, subtree } from '../db/ops'
 import { getSettings } from '../db/settings'
 import { shortCite } from '../lib/bib'
 import { fmtDate, fmtTime } from '../lib/text'
-import { DATA_NOTE, NODE_TYPES, structure } from './analyze'
+import { DATA_NOTE, NODE_TYPES, noNums, structure } from './analyze'
 import { arr, askJson, int, llmReady, obj, oneOf, str } from './llm'
 import { candidates, extractTerms } from './terms'
 
@@ -60,12 +60,12 @@ export function ground(m: Made, flat: DNode[], recs: Recording[]): Pick<Evolutio
   const order = new Map(recs.map((r, i) => [r.id, i])), pick = (ids: number[]) => ids.map((i) => flat[i - 1]).filter((n) => !!n)
   const bind = (ns: DNode[]) => { const r = ns[0].recordingId; return { recordingId: r, uttIds: [...new Set(ns.filter((n) => n.recordingId === r).flatMap((n) => n.uttIds))], spk: ns.find((n) => n.recordingId === r && n.spk)?.spk } }
   return {
-    overview: m.overview.trim(),
+    overview: noNums(m.overview),
     threads: m.threads.flatMap((t): Thread[] => {
-      const steps = t.steps.flatMap((s): Step[] => { const ns = pick(s.nodes); return ns.length && s.text.trim() ? [{ ...bind(ns), kind: s.kind, text: s.text.trim() }] : [] }).sort((a, b) => order.get(a.recordingId)! - order.get(b.recordingId)!)
-      return steps.length ? [{ id: uid(), title: t.title, status: t.status, steps, by: 'ai' }] : []
+      const steps = t.steps.flatMap((s): Step[] => { const ns = pick(s.nodes); return ns.length && s.text.trim() ? [{ ...bind(ns), kind: s.kind, text: noNums(s.text) }] : [] }).sort((a, b) => order.get(a.recordingId)! - order.get(b.recordingId)!)
+      return steps.length ? [{ id: uid(), title: noNums(t.title), status: t.status, steps, by: 'ai' }] : []
     }),
-    shifts: m.shifts.flatMap((s): Shift[] => { const a = pick(s.after), b = pick(s.before); return a.length && s.to.trim() ? [{ id: uid(), ...bind(a), from: s.from.trim(), to: s.to.trim(), why: s.why.trim(), ...(b.length ? { prev: { recordingId: bind(b).recordingId, uttIds: bind(b).uttIds } } : {}), by: 'ai' }] : [] }).sort((a, b) => order.get(a.recordingId)! - order.get(b.recordingId)!),
+    shifts: m.shifts.flatMap((s): Shift[] => { const a = pick(s.after), b = pick(s.before); return a.length && s.to.trim() ? [{ id: uid(), ...bind(a), from: noNums(s.from), to: noNums(s.to), why: noNums(s.why), ...(b.length ? { prev: { recordingId: bind(b).recordingId, uttIds: bind(b).uttIds } } : {}), by: 'ai' }] : [] }).sort((a, b) => order.get(a.recordingId)! - order.get(b.recordingId)!),
   }
 }
 export async function evolve(pageId: Id, o: { signal?: AbortSignal; say?: (s: string) => void } = {}): Promise<Evolution> {
@@ -90,14 +90,14 @@ export async function evolve(pageId: Id, o: { signal?: AbortSignal; say?: (s: st
     }
     const body = recs.map((r, i) => `<session no="${i + 1}" date="${fmtDate(r.createdAt)}" title="${r.title}">\n${fresh[i]?.summary ? `要旨: ${fresh[i]!.summary}\n` : ''}${tree(r, null, 0)}${turns(r)}${seen(r)}</session>`).join('\n\n')
     const m = await askJson<Made>({
-      signal: o.signal, effort: 'high',
+      about: '議論の変遷をまとめる', signal: o.signal, effort: 'high',
       system: `あなたは研究会の歩みを記録する書記です。複数回の議論の整理結果を時系列に読み、(1) 同じ問いが回をまたいでどう進んだか、(2) 参加者の考えがいつ何をきっかけに変わったか、をたどります。
 - threads は回ごとの羅列にせず、同じ問いを1本にまとめます。言い回しが違っても問うている中身が同じなら同じ問いです。別の問いを無理にまとめません。重要なものから最大8本。
 - steps は、その問いに実際に進展があった場面だけを、起きた順に書きます。text は「何がどう進んだか」を、その場にいなかった人にも分かる一文で書きます。最初の step は、その問いが出た場面（raise）にします。
 - kind: raise=問いが出た, deepen=根拠や観点が加わった, counter=反論が出た, revise=主張や計画の一部を直した, shift=問いの立て方や立場が変わった, settle=結論や決定に至った, hold=保留になった
 - status: open=まだ議論が続いている, settled=問いそのものに答えが出た（調べ方を決めただけなら open）, dropped=結論のないまま話題に出なくなった
 - shifts は、前と後で考えが実際に変わったと読み取れるものだけを挙げます。新しい意見が出ただけ、別の人が反対しただけでは変化ではありません。from は前の考え、to は後の考え、why はきっかけ（誰の指摘、どの文献、どの結果）です。きっかけが読み取れなければ why は空にします。なければ shifts は空にします。
-- nodes, before, after には、根拠とした項目の番号（[ ] の数字）を必ず入れます。番号のない推測は書きません。${DATA_NOTE}`,
+- nodes, before, after には、根拠とした項目の番号（[ ] の数字）を必ず入れます。番号のない推測は書きません。番号はこの3つにだけ入れ、文章の中には書きません。${DATA_NOTE}`,
       prompt: `研究テーマ: ${path.map((p) => p.title).join(' > ')}\n${about ? `テーマの説明:\n${about}\n` : ''}${keep.threads.length ? `次の問いは記録済みなので、threads に含めないでください: ${keep.threads.map((t) => t.title).join('、')}\n` : ''}
 ${body}
 

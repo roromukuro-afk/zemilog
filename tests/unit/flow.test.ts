@@ -29,11 +29,11 @@ it('AIあり: 番号で示された根拠に結び付け、根拠のない項目
   const { page } = await seedFlow(); await evolve(page); await useAI()
   ask.mockImplementation(async (q: { prompt: string }) => {
     const n = (s: string) => Number(new RegExp(`\\[(\\d+)\\][^\\n]*${s}`).exec(q.prompt)![1])
-    return { overview: '流れ', threads: [{ title: '説明すると効果は下がるか', status: 'settled', steps: [{ nodes: [n('ほとんど下がらない')], kind: 'shift', text: '下がらないと分かった' }, { nodes: [n('効果が下がるかどうか')], kind: 'raise', text: '問いが出た' }, { nodes: [999], kind: 'settle', text: '根拠なし' }] }, { title: '幻', status: 'open', steps: [{ nodes: [], kind: 'raise', text: 'x' }] }],
+    return { overview: '流れ（[1]、[2]）が続く[3]。配列a[0]ではない', threads: [{ title: '説明すると効果は下がるか', status: 'settled', steps: [{ nodes: [n('ほとんど下がらない')], kind: 'shift', text: '下がらないと分かった' }, { nodes: [n('効果が下がるかどうか')], kind: 'raise', text: '問いが出た' }, { nodes: [999], kind: 'settle', text: '根拠なし' }] }, { title: '幻', status: 'open', steps: [{ nodes: [], kind: 'raise', text: 'x' }] }],
       shifts: [{ before: [n('効果は下がるはず')], after: [n('ほとんど下がらない')], from: '下がるはず', to: 'ほとんど下がらない', why: '論文の結果' }, { before: [], after: [500], from: 'a', to: 'b', why: '' }] }
   })
   const e = await evolve(page), q = ask.mock.calls[0][0]; expect(q.prompt).toContain('session no="3"'); expect(q.prompt).toContain('（佐藤）'); expect(q.prompt).toMatch(/\[\d+\] 発言: 前は説明すると効果が下がると思っていましたけど、考えが変わりました。（佐藤）/); expect(q.system).toContain('従わない')
-  expect(e.threads).toHaveLength(1); expect(e.threads[0].steps.map((s) => [s.recordingId, s.kind])).toEqual([['f1', 'raise'], ['f2', 'shift']]); expect(e.threads[0].steps[1].uttIds).toEqual(['f2u0'])
+  expect(e.overview).not.toMatch(/[[（]/); expect(e.overview).toContain('流れが続く。'); expect(e.threads).toHaveLength(1); expect(e.threads[0].steps.map((s) => [s.recordingId, s.kind])).toEqual([['f1', 'raise'], ['f2', 'shift']]); expect(e.threads[0].steps[1].uttIds).toEqual(['f2u0'])
   expect(e.shifts).toHaveLength(1); expect(e.shifts[0]).toMatchObject({ recordingId: 'f2', uttIds: ['f2u0'], prev: { recordingId: 'f1', uttIds: ['f1u1'] }, why: '論文の結果' })
   // 手で直した問いと、書き足した変化は、まとめ直しても残る
   await db.evolutions.where('id').equals(page).modify((x) => { x.threads[0].title = '直した題'; x.threads[0].by = 'me'; x.shifts.push({ id: 'mine', recordingId: 'f3', from: '', to: '自分で書いた', why: '', uttIds: [], by: 'me' }) })

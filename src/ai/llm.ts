@@ -3,7 +3,7 @@ import { getSettings, type Settings } from '../db/settings'
 import { generateText, textOf } from './gemini'
 
 export class NoLLM extends Error { constructor() { super('AIが未設定です。設定画面で Claude か Gemini の APIキーを登録すると使えます。') } }
-export const llmReady = (s: Settings) => (s.llm === 'claude' && !!s.claudeKey) || (s.llm === 'gemini' && !!s.geminiKey)
+export const llmReady = (s: Settings) => s.llm === 'chat' || (s.llm === 'claude' && !!s.claudeKey) || (s.llm === 'gemini' && !!s.geminiKey)
 
 type Schema = Record<string, unknown>
 export const obj = (properties: Record<string, Schema>): Schema => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false })
@@ -12,11 +12,12 @@ export const str = (description?: string): Schema => ({ type: 'string', ...(desc
 export const int = (description?: string): Schema => ({ type: 'integer', ...(description ? { description } : {}) })
 export const oneOf = (...e: string[]): Schema => ({ type: 'string', enum: e })
 
-export interface Ask { images?: { mime: 'image/jpeg' | 'image/png' | 'image/webp'; data: string }[]; system: string; prompt: string; schema: Schema; signal?: AbortSignal; effort?: 'low' | 'medium' | 'high'; onText?: (chars: number) => void }
+export interface Ask { /** 何の依頼か（手渡しのときに表示する） */ about?: string; images?: { mime: 'image/jpeg' | 'image/png' | 'image/webp'; data: string }[]; system: string; prompt: string; schema: Schema; signal?: AbortSignal; effort?: 'low' | 'medium' | 'high'; onText?: (chars: number) => void }
 
 export async function askJson<T>(q: Ask): Promise<T> {
   const s = await getSettings()
   if (!llmReady(s)) throw new NoLLM()
+  if (s.llm === 'chat') return (await import('./chat')).askByHand<T>(q)
   return s.llm === 'claude' ? askClaude<T>(s, q) : askGemini<T>(s, q)
 }
 
