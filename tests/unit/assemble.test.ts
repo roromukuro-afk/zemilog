@@ -2,6 +2,7 @@ import 'fake-indexeddb/auto'
 import fs from 'node:fs'
 import { beforeEach, expect, it } from 'vitest'
 import { db, uid, type Segment } from '../../src/db/schema'
+import { quietly } from '../../src/db/stamp'
 import { newRecording, addPage, movePage, subtree, childrenOf } from '../../src/db/ops'
 import { applyRulesToAll, assemble, linkSpeakers, matchMembers, retidy } from '../../src/ai/transcribe'
 import { applyToKnowledge, buildNetwork, mergeConcepts, structure, relinkConcept } from '../../src/ai/analyze'
@@ -12,7 +13,7 @@ import { exportBackup, importBackup } from '../../src/db/backup'
 import { trashPage } from '../../src/db/trash'
 const out = JSON.parse(fs.readFileSync(new URL('../fixtures/engine-output.json', import.meta.url), 'utf8')) as Segment['result']
 const jitter = (v: number[], s: number) => v.map((x, i) => x + Math.sin(i * 7.3 + s) * 0.012)
-beforeEach(async () => { await Promise.all(db.tables.map((t) => t.clear())) })
+beforeEach(async () => { await quietly(() => Promise.all(db.tables.map((t) => t.clear()))) })
 async function seed(pageId: string | null = null) {
   const r = newRecording({ title: '第3回', pageId, duration: 117 })
   await db.recordings.add(r)
@@ -97,7 +98,7 @@ it('バックアップ: APIキーと声の特徴を含めず、別の端末で�
   await db.parts.add({ id: 'p', recordingId: id, idx: 0, offset: 0, duration: 1, mime: 'audio/webm', size: 3, state: 'closed', blob: new Blob([new Uint8Array([1, 2, 3])]) })
   const { blobs: [z] } = await exportBackup({ audio: true, files: true, voices: false })
   expect(Buffer.from(await z.arrayBuffer()).includes('SECRET')).toBe(false)
-  await Promise.all(db.tables.map((t) => t.clear()))
+  await quietly(() => Promise.all(db.tables.map((t) => t.clear())))
   expect(await importBackup(z)).toMatchObject({ recordings: 1, pages: 1 })
   expect(await db.settings.get('geminiKey')).toBeUndefined(); expect((await db.settings.get('bitrate'))!.value).toBe(32000)
   expect((await db.members.get('m'))!.voice).toBeUndefined(); expect(await db.utterances.count()).toBeGreaterThan(10); expect((await db.parts.get('p'))!.size).toBe(3)

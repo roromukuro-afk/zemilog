@@ -1,13 +1,14 @@
 import 'fake-indexeddb/auto'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { db } from '../../src/db/schema'
+import { quietly } from '../../src/db/stamp'
 import { alike, evolve, flowMarkdown, isTurn, sessions, trends } from '../../src/ai/evolve'
 import { applyToKnowledge } from '../../src/ai/analyze'
 import { exportBackup, importBackup } from '../../src/db/backup'
 import { restore, trashPage } from '../../src/db/trash'
 import { seedFlow, TALK } from '../fixtures/flow-data'
 const ask = vi.hoisted(() => vi.fn()); vi.mock('../../src/ai/llm', async (o) => ({ ...(await o<object>()), askJson: ask }))
-beforeEach(async () => { ask.mockReset(); await Promise.all(db.tables.map((t) => t.clear())) })
+beforeEach(async () => { ask.mockReset(); await quietly(() => Promise.all(db.tables.map((t) => t.clear()))) })
 const useAI = () => db.settings.bulkPut([{ key: 'llm', value: 'gemini' }, { key: 'geminiKey', value: 'k' }])
 
 it('同じ論点は言い回しが違っても結び、別の論点は分ける', () => {
@@ -46,5 +47,5 @@ it('用語が、いつ現れ、いつ話題に出なくなったかを数える'
 it('語の修正・テーマの削除と復元・バックアップにも含まれる', async () => {
   const { page } = await seedFlow(); await evolve(page); await applyToKnowledge('f2', [{ wrong: '外的妥当性', right: '外的な妥当性' }]); expect(JSON.stringify((await db.evolutions.get(page))!.threads)).toContain('外的な妥当性')
   const before = JSON.stringify(await db.evolutions.get(page)), id = await trashPage(page); expect(await db.evolutions.count()).toBe(0); await restore(id); expect(JSON.stringify(await db.evolutions.get(page))).toBe(before)
-  const { blobs } = await exportBackup({ audio: false, files: false, voices: true }); await Promise.all(db.tables.map((t) => t.clear())); await importBackup(blobs); expect(JSON.stringify(await db.evolutions.get(page))).toBe(before)
+  const { blobs } = await exportBackup({ audio: false, files: false, voices: true }); await quietly(() => Promise.all(db.tables.map((t) => t.clear()))); await importBackup(blobs); expect(JSON.stringify(await db.evolutions.get(page))).toBe(before)
 })

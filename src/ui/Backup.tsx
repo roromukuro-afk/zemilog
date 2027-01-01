@@ -1,7 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { Download, X } from 'lucide-react'
 import { useState } from 'react'
-import { exportBackup, markDone, pending, type BackupOptions } from '../db/backup'
+import { exportBackup, importBackup, markDone, pending, type BackupOptions } from '../db/backup'
 import { db } from '../db/schema'
 import { isIOS } from '../lib/device'
 import { deliver } from '../lib/files'
@@ -16,6 +16,7 @@ export const runBackup = (t: Task, o: BackupOptions) => t.run('バックアッ�
   say('保存先を選んでください')
   if (await deliver(files, 'バックアップができました', isIOS ? '「“ファイル”に保存」を選び、保存先を iCloud Drive にすると、iPhoneが壊れても残ります。' : '別の端末やクラウドに保存してください。')) { await markDone(ids); toast('バックアップしました') }
 })
+export const runImport = (t: Task, fs: File[]) => t.run('読み込んでいます', async () => { const r = await importBackup(fs); toast(`テーマ${r.pages}件、録音${r.recordings}件、文献${r.refs}件を読み込みました`) })
 const SNOOZE = 'zemilog-backup-later'
 /** 録音が増えたままになっていれば、ホームで知らせる */
 export function BackupCard() {

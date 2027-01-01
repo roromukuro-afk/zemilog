@@ -1,12 +1,18 @@
 import { createRoot } from 'react-dom/client'
 import { App } from './App'
 import { kick } from './ai/transcribe'
+import { db } from './db/schema'
+import { KEEP_TOMB } from './db/stamp'
 import { purgeExpired } from './db/trash'
 import { importAudio, recorder, recoverInterrupted } from './rec/recorder'
+import { isDesk } from './lib/device'
 import { errText, go, toast } from './ui/kit'
 import './ui/style.css'
 
 createRoot(document.getElementById('root')!).render(<App />)
+
+// アイコンだけのボタンは、マウスを乗せると名前が出るようにする
+if (isDesk) addEventListener('mouseover', (e) => { const b = (e.target as Element).closest?.('button[aria-label],a[aria-label]'); if (b && !b.hasAttribute('title') && !b.textContent?.trim()) b.setAttribute('title', b.getAttribute('aria-label')!) }, { passive: true })
 
 async function boot() {
   const n = await recoverInterrupted()
@@ -14,6 +20,7 @@ async function boot() {
   await takeShared()
   void kick()
   void purgeExpired().catch((e) => console.warn(e))
+  void db.tombs.where('at').below(Date.now() - KEEP_TOMB).delete().catch((e) => console.warn(e))
 }
 /** ボイスレコーダーなど他のアプリの「共有」から渡された音声を受け取る */
 async function takeShared() {

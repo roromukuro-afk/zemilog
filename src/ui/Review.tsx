@@ -9,7 +9,9 @@ import { trashReview } from '../db/trash'
 import { shortCite } from '../lib/bib'
 import { shareOrSave } from '../lib/files'
 import { fmtDate } from '../lib/text'
+import { WIDE } from '../lib/device'
 import { Heat } from './Flow'
+import { useWide } from './Side'
 import { Act, back, Busy, errText, Field, go, promptDlg, Sheet, Switch, toast, undoToast, useTask } from './kit'
 
 export const ReviewItem = ({ r }: { r: Review }) => { const n = Object.keys(r.cells).filter((k) => r.refIds.some((i) => k.startsWith(i + ':'))).length, all = r.refIds.length * r.cols.length; return <a className="item" href={`#/review/${r.id}`}><Table2 size={20} color="var(--sub)" /><span className="grow"><span className="n">{r.title}</span><br /><span className="tiny num">文献{r.refIds.length}件　{n}/{all}欄　{fmtDate(r.updatedAt)}</span></span></a> }
@@ -26,7 +28,7 @@ export function NewReview({ pageId, refs, name, onClose }: { pageId: string | nu
 
 type View = 'col' | 'ref' | 'table' | 'find'
 export function ReviewView({ id }: { id: string }) {
-  const st = useSettings(), ai = llmReady(st), t = useTask(), [view, setView] = useState<View>('col'), [col, setCol] = useState<string | null>(null), [rid, setRid] = useState<string | null>(null), [cell, setCellAt] = useState<{ ref: string; col: string } | null>(null), [menu, setMenu] = useState(false), [pick, setPick] = useState(false), [cols, setCols] = useState(false)
+  const st = useSettings(), ai = llmReady(st), t = useTask(), wide = useWide(WIDE), [picked, setView] = useState<View | null>(null), view = picked ?? (wide ? 'table' : 'col'), [col, setCol] = useState<string | null>(null), [rid, setRid] = useState<string | null>(null), [cell, setCellAt] = useState<{ ref: string; col: string } | null>(null), [menu, setMenu] = useState(false), [pick, setPick] = useState(false), [cols, setCols] = useState(false)
   const d = useLiveQuery(async () => { const rv = await db.reviews.get(id); if (!rv) return null; const refs = (await db.refs.bulkGet(rv.refIds)).filter((r): r is Ref => !!r), bare = new Set<string>(); for (const r of refs) if (!r.abstract && !(await db.files.bulkGet(r.fileIds)).some((f) => f && f.text.trim().length > 40)) bare.add(r.id); return { rv, refs, bare } }, [id]), all = useLiveQuery(() => db.refs.orderBy('updatedAt').reverse().toArray(), [], [] as Ref[])
   if (d === undefined) return <div className="app" />
   if (!d) return <div className="app"><p className="empty">この比較表は削除されています。<a className="btn" href="#/refs">文献一覧へ</a></p></div>
@@ -35,7 +37,7 @@ export function ReviewView({ id }: { id: string }) {
   const fill = () => t.run('文献を読んでいます', async (signal, say) => { const r = await fillCells(id, { signal, say }); toast([r.filled ? `${r.filled}か所を埋めました` : '新しく埋められる欄はありませんでした', r.lost ? `引用を確かめられない欄が${r.lost}か所あります` : ''].filter(Boolean).join('。'), undefined, 6000) })
   const write = () => t.run('レビューの文章を書いています', async (signal) => { go(`d/${await writeReview(id, { signal })}`) })
   const box = (r: Ref, c: Col, head: string, sub?: string) => { const x = get(r.id, c.id); return <button className="cell" key={r.id + c.id} onClick={() => setCellAt({ ref: r.id, col: c.id })}><span className="tiny"><b>{head}</b>{sub && `　${sub}`}</span>{x?.text ? <span>{x.text}</span> : x?.none ? <span className="sub">本文に記載が見当たりません</span> : <span className="sub">{bare.has(r.id) ? '本文がありません' : '（空欄）'}</span>}{x && <Mark c={x} />}</button> }
-  return <div className="app"><header className="top"><button className="ib" aria-label="戻る" onClick={() => back(rv.pageId ? `p/${rv.pageId}?tab=refs` : 'refs')}><ChevronLeft size={24} /></button><h1 className="t" style={{ fontSize: 17 }}>{rv.title}</h1><button className="ib" aria-label="比較表の操作" onClick={() => setMenu(true)}><MoreHorizontal size={22} /></button></header>
+  return <div className={`app${view === 'table' ? ' full' : ''}`}><header className="top"><button className="ib" aria-label="戻る" onClick={() => back(rv.pageId ? `p/${rv.pageId}?tab=refs` : 'refs')}><ChevronLeft size={24} /></button><h1 className="t" style={{ fontSize: 17 }}>{rv.title}</h1><button className="ib" aria-label="比較表の操作" onClick={() => setMenu(true)}><MoreHorizontal size={22} /></button></header>
     <main className="pad col" style={{ gap: 14 }}>
       <div className="chips">{([['col', '観点ごと'], ['ref', '文献ごと'], ['table', '表'], ['find', '分析']] as const).map(([k, l]) => <button key={k} className="chip" aria-pressed={view === k} onClick={() => setView(k)}>{l}{k === 'find' && !!rv.findings.length && <small className="num">{rv.findings.length}</small>}</button>)}</div>
       <Busy t={t} />
@@ -43,7 +45,7 @@ export function ReviewView({ id }: { id: string }) {
       {view !== 'find' && (!!check || !!bare.size || !ai) && <p className="tiny">{!!check && `まだ確かめていない欄が${check}か所あります。欄を押すと、もとの文と照らせます。`}{!!bare.size && `${refs.filter((r) => bare.has(r.id)).map(shortCite).join('、')}は本文がないため、PDFを添付するか手で書いてください。`}{!ai && 'AIのキーを登録すると、要約と「自分たちとの関わり」も自動で書けます。'}</p>}
       {view === 'col' && <><div className="hs">{rv.cols.map((c) => <button key={c.id} className="chip" aria-pressed={curCol?.id === c.id} onClick={() => setCol(c.id)}>{c.name}</button>)}</div>{curCol && [...refs].sort((a, b) => a.year.localeCompare(b.year)).map((r) => box(r, curCol, shortCite(r), r.title))}</>}
       {view === 'ref' && <><div className="hs">{refs.map((r) => <button key={r.id} className="chip" aria-pressed={curRef?.id === r.id} onClick={() => setRid(r.id)}>{shortCite(r)}</button>)}</div>{curRef && <><a className="n" href={`#/ref/${curRef.id}`}>{curRef.title}</a>{rv.cols.map((c) => box(curRef, c, c.name))}</>}</>}
-      {view === 'table' && <div className="wide"><table className="cmp"><thead><tr><th scope="col">文献</th>{rv.cols.map((c) => <th scope="col" key={c.id}>{c.name}</th>)}</tr></thead><tbody>{[...refs].sort((a, b) => a.year.localeCompare(b.year)).map((r) => <tr key={r.id}><th scope="row"><a href={`#/ref/${r.id}`}>{shortCite(r)}</a></th>{rv.cols.map((c) => <td key={c.id}><button aria-label={`${shortCite(r)}、${c.name}`} onClick={() => setCellAt({ ref: r.id, col: c.id })}>{get(r.id, c.id)?.text || '—'}</button></td>)}</tr>)}</tbody></table></div>}
+      {view === 'table' && <div className="wide"><table className="cmp"><thead><tr><th scope="col">文献</th>{rv.cols.map((c) => <th scope="col" key={c.id}>{c.name}</th>)}</tr></thead><tbody>{[...refs].sort((a, b) => a.year.localeCompare(b.year)).map((r) => <tr key={r.id}><th scope="row"><a href={`#/ref/${r.id}`}>{shortCite(r)}</a></th>{rv.cols.map((c) => <td key={c.id}><button aria-label={`${shortCite(r)}、${c.name}`} onClick={() => setCellAt({ ref: r.id, col: c.id })}><span>{get(r.id, c.id)?.text || '—'}</span>{wide && get(r.id, c.id) && <Mark c={get(r.id, c.id)!} />}</button></td>)}</tr>)}</tbody></table></div>}
       {view === 'find' && <Findings rv={rv} refs={refs} ai={ai} t={t} />}
       {!t.busy && cells.some(Boolean) && <button className="btn" onClick={write}><FileText size={17} />{ai ? 'レビューの文章を書く' : '比較を資料にまとめる'}</button>}
     </main>

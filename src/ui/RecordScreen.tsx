@@ -10,7 +10,7 @@ import { shortCite } from '../lib/bib'
 import { fmtSize, fmtTime } from '../lib/text'
 import { storeFile } from '../lib/files'
 import { BgTest, type Verdict } from '../rec/bgtest'
-import { isIOS, isStandalone } from '../lib/device'
+import { isDesk, isIOS, isStandalone } from '../lib/device'
 import { importAudio, recorder } from '../rec/recorder'
 import { confirmDlg, errText, Field, go, mc, promptDlg, Sheet, Switch, toast, useBlobUrl } from './kit'
 import { PagePicker } from './PageView'
@@ -112,8 +112,17 @@ function Live() {
   const send = async () => { if (!memo.trim()) return; const t = at.current ?? recorder.elapsed(); setMemo(''); at.current = null; await add({ kind: 'memo', text: memo.trim(), t }) }
   const photo = async (f?: File) => { if (!f) return; const t = recorder.elapsed(); try { const x = await storeFile(f, `板書_${Date.now()}.jpg`); await add({ kind: 'photo', fileId: x.id, label: '写真', t }) } catch (e) { toast(errText(e)) } }
   const stop = async () => { if (!(await confirmDlg('録音を終わりますか？', `${fmtTime(recorder.elapsed())} 録音しました。`, '終わる', false))) return; if (memo.trim()) await send(); const id = await recorder.stop(); void kick(); if (id) go(`r/${id}`, true) }
-  const paused = s.state === 'paused'
-  const calm = s.state === 'recording' && s.keepOpen && st.autoDim && !dark && !refs && !memo && !s.interrupted && !s.silent
+  const paused = s.state === 'paused', memoBox = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.isComposing || e.repeat || /^(INPUT|TEXTAREA|SELECT)$/.test((e.target as HTMLElement).tagName) || document.querySelector('.ov,.pocket')) return
+      const k = e.key.toLowerCase()
+      if (k === 'b') void add({ label: '重要' }).then(() => toast('「重要」のしおりを付けました'))
+      else if (k === 'm') { e.preventDefault(); memoBox.current?.focus() } else if (k === 'p') { if (recorder.getSnapshot().state === 'paused') void recorder.resume().catch((x) => toast(errText(x))); else recorder.pause() }
+    }
+    addEventListener('keydown', key); return () => removeEventListener('keydown', key)
+  }, [s.id])
+  const calm = s.state === 'recording' && s.keepOpen && st.autoDim && !isDesk && !dark && !refs && !memo && !s.interrupted && !s.silent
   // しばらく触っていなければ自動で暗くする。入力中や警告が出ているときは暗くしない
   useEffect(() => {
     if (!calm) return
@@ -127,12 +136,12 @@ function Live() {
   const low = s.battery && !s.battery.charging && s.battery.level <= .2
   return (
     <div className="recscr">
-      <div className="row"><span className={`live${paused ? ' pau' : ' on'}`}>{s.state === 'stopping' ? '保存しています' : paused ? '一時停止中' : '録音中'}</span><span className="grow" /><button className="btn sm" onClick={() => setDark('lock')}><Moon size={16} />暗くする</button><button className="ib" aria-label="録音を続けたまま他の画面へ" onClick={() => go(rec?.pageId ? `p/${rec.pageId}` : '')}><ChevronDown size={24} /></button></div>
+      <div className="row"><span className={`live${paused ? ' pau' : ' on'}`}>{s.state === 'stopping' ? '保存しています' : paused ? '一時停止中' : '録音中'}</span><span className="grow" />{!isDesk && <button className="btn sm" onClick={() => setDark('lock')}><Moon size={16} />暗くする</button>}<button className="ib" aria-label="録音を続けたまま他の画面へ" onClick={() => go(rec?.pageId ? `p/${rec.pageId}` : '')}><ChevronDown size={24} /></button></div>
       <p className="sub" style={{ overflowWrap: 'anywhere' }}>{rec?.title}</p>
       <div className="clock"><Clock /></div>
       {dark ? <div className="wave" /> : <Wave />}
       {s.interrupted && <p className="note warn" role="alert">マイクが止まっています（{s.interrupted}）。この画面を開いたままにすると自動で再開します。{isIOS && '再開しないときは、いったん終わってアプリを開き直してください。それでも録れなければ、iPhoneを再起動すると直ることがあります。'}</p>}
-      {s.keepOpen && !s.wake && s.state === 'recording' && <p className="note warn">この端末では、画面が自動で消えるのを止められませんでした。{isIOS ? '「設定」>「画面表示と明るさ」>「自動ロック」を「なし」' : '端末の設定で「画面の自動消灯」を最長'}にしてから録音してください。</p>}
+      {s.keepOpen && !s.wake && s.state === 'recording' && <p className="note warn">{isDesk ? '自動でスリープするのを止められませんでした。' : 'この端末では、画面が自動で消えるのを止められませんでした。'}{isDesk ? 'パソコンの設定でスリープしないように' : isIOS ? '「設定」>「画面表示と明るさ」>「自動ロック」を「なし」' : '端末の設定で「画面の自動消灯」を最長'}にしてから録音してください。</p>}
       {low && <p className="note warn row"><BatteryLow size={20} /><span className="grow">電池が残り{Math.round(s.battery!.level * 100)}%です。充電しながら録音してください。</span></p>}
       {!s.interrupted && s.silent && <p className="note warn" role="alert">音が入っていません。マイクがふさがれていないか確認してください。</p>}
       {s.lastGap && !s.interrupted && <p className="note warn row"><span className="grow">{fmtTime(s.lastGap.start)}〜{fmtTime(s.lastGap.end)} は録音できていません（{s.lastGap.reason}）。</span><button className="ib" aria-label="閉じる" onClick={() => recorder.dismissGap()}><X size={18} /></button></p>}
@@ -140,12 +149,12 @@ function Live() {
       <ul className="marks">{marks.map((m) => <MarkRow key={m.id} m={m} />)}{!marks.length && <li className="sub">しおり・メモ・写真は、押した時刻といっしょに残ります。</li>}</ul>
       <form className="row" style={{ padding: '10px 0' }} onSubmit={(e) => { e.preventDefault(); void send() }}>
         <button type="button" className="ib" aria-label="板書や資料を撮る" onClick={() => cam.current?.click()}><Camera size={23} /></button><button type="button" className="ib" aria-label="今見ている文献を記録" onClick={() => setRefs(true)}><BookOpen size={22} /></button>
-        <input className="in grow" aria-label="メモ" placeholder="メモを書く" enterKeyHint="send" value={memo} onChange={(e) => { if (!memo) at.current = recorder.elapsed(); setMemo(e.target.value) }} />
+        <input ref={memoBox} className="in grow" aria-label="メモ" placeholder="メモを書く" enterKeyHint="send" value={memo} onChange={(e) => { if (!memo) at.current = recorder.elapsed(); setMemo(e.target.value) }} />
         <button className="ib" aria-label="メモを残す" disabled={!memo.trim()}><Send size={21} /></button>
         <input ref={cam} type="file" accept="image/*" capture="environment" hidden onChange={(e) => { void photo(e.target.files?.[0]); e.target.value = '' }} />
       </form>
       <div className="ctl"><button className="btn" disabled={s.state === 'stopping'} style={{ minHeight: 56 }} onClick={() => (paused ? recorder.resume().catch((e) => toast(errText(e))) : recorder.pause())}>{paused ? <><Play size={19} />再開</> : <><Pause size={19} />一時停止</>}</button><button className="btn red" style={{ minHeight: 56 }} disabled={s.state === 'stopping'} onClick={stop}><Square size={17} fill="currentColor" />終わる</button></div>
-      <p className="tiny num" style={{ textAlign: 'center', paddingTop: 8 }}>保存済み {fmtSize(s.bytes)}{!s.keepOpen ? '　画面を消しても録音します' : s.wake ? '　画面はついたままになります' : ''}</p>
+      <p className="tiny num" style={{ textAlign: 'center', paddingTop: 8 }}>保存済み {fmtSize(s.bytes)}{isDesk ? '　ほかのタブやアプリに切り替えても続きます' : !s.keepOpen ? '　画面を消しても録音します' : s.wake ? '　画面はついたままになります' : ''}</p>
       {dark && <Dim lock={dark === 'lock'} onClose={() => setDark('')} mark={() => add({ label: '重要' })} />}
       {refs && <PickRef onClose={() => setRefs(false)} pick={async (id, label) => { await add({ kind: 'ref', refId: id, label: '文献', text: label }); setRefs(false) }} />}
     </div>
@@ -192,6 +201,8 @@ function ModePick({ st }: { st: Settings }) {
   const [test, setTest] = useState(false), off = !isIOS && st.recMode === 'off', ok = st.bgTest?.ok
   const note = 'Notification' in window && 'serviceWorker' in navigator
   const ask = async (on: boolean) => { if (on && (await Notification.requestPermission()) !== 'granted') { toast('通知が許可されていません。ブラウザーの設定で許可してください', undefined, 6000); return } await setSetting('notifyStop', on) }
+  const tell = note && <label className="row" style={{ minHeight: 44 }}><span className="grow">録音が止まったら通知で知らせる</span><Switch label="録音が止まったら通知で知らせる" on={st.notifyStop} set={(v) => { void ask(v) }} /></label>
+  if (isDesk) return <div className="note col" style={{ gap: 4 }}><span>ほかのタブやアプリに切り替えても、録音は続きます。</span><span className="sub">ふたを閉じる、スリープする、このタブを閉じると止まります。長く録るときは電源につないでください。</span>{tell}</div>
   return <div className="f"><span>録音のしかた</span>
     <div className="modes" role="radiogroup" aria-label="録音のしかた">
       <button role="radio" aria-checked={!off} onClick={() => setSetting('recMode', 'open')}><Sun size={22} /><span className="grow"><b>開きっぱなしで録る</b><br /><span className="tiny">画面はつけたまま。さわらないと自動で暗くなり、電池を節約します</span></span>{!off && <Check size={20} />}</button>
@@ -199,7 +210,7 @@ function ModePick({ st }: { st: Settings }) {
     </div>
     {isIOS && <p className="tiny">{!isStandalone && <b>ホーム画面に追加してから使うと、録音データが消えにくくなります。<br /></b>}iPhone・iPadは、画面を消したり別のアプリに切り替えたりするとマイクが止まる仕組みです。録音中はこの画面を開いたままにしてください。充電しながら「おやすみモード」にしておくと、着信や通知で途切れにくくなります。</p>}
     {!off && <label className="row" style={{ minHeight: 44 }}><span className="grow">さわらないときは自動で暗くする</span><Switch label="さわらないときは自動で暗くする" on={st.autoDim} set={(v) => setSetting('autoDim', v)} /></label>}
-    {note && <label className="row" style={{ minHeight: 44 }}><span className="grow">録音が止まったら通知で知らせる</span><Switch label="録音が止まったら通知で知らせる" on={st.notifyStop} set={(v) => { void ask(v) }} /></label>}
+    {tell}
     {ok && <button className="act" style={{ minHeight: 44 }} onClick={() => setTest(true)}>画面を消すテストをやり直す</button>}
     {test && <BgSheet onClose={() => setTest(false)} />}
   </div>

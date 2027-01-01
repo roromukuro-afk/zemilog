@@ -160,3 +160,37 @@ body:has(.play) .toasts { bottom: calc(var(--tab) + var(--safe-b) + 128px) }
 
 /* 下から出る画面を開いている間は、ボタンに重ならないよう、お知らせを上に出す */
 body:has(.ov) .toasts { top: calc(var(--safe-t, env(safe-area-inset-top)) + 10px); bottom: auto }
+
+/* ---------- パソコン（広い画面） ---------- */
+.side, .drop { display: none }
+@media (hover: hover) and (pointer: fine) {
+  .btn:hover:not([disabled]) { border-color: var(--faint) } .btn.pri:hover:not([disabled]), .btn.red:hover:not([disabled]) { opacity: .88 } .ib:hover:not([disabled]) { background: var(--board) } .chip:hover:not([disabled]):not([aria-pressed=true]):not(.on) { border-color: var(--faint) }
+  a.item:hover, .act:hover, .tree li > div:hover, .nd > .nb:hover, .cmp td button:hover, .flow li > button:hover { background: var(--board) } .cell:hover, .shift:hover, button.mk:hover { outline: 1.5px solid var(--line) } .u .x { cursor: text } .u .tm:hover, .u .who:hover { text-decoration: underline } .toasts { justify-items: center }
+  /* 横に流す並びはマウスでは動かしにくいので、折り返して全部見せる */
+  .hs { flex-wrap: wrap; overflow: visible; margin-inline: 0 !important; padding-inline: 0 }
+  .drop { display: grid; place-items: center; position: fixed; inset: 0; z-index: 90; background: color-mix(in srgb, var(--bg) 82%, transparent); pointer-events: none } .drop > div { display: grid; justify-items: center; gap: 8px; padding: 44px 64px; border: 3px dashed var(--ink); border-radius: 18px; background: var(--bg); font-size: 18px } .drop span { color: var(--sub); font-size: 15px }
+  .dropbusy { position: fixed; z-index: 85; top: 14px; left: 50%; transform: translateX(-50%); width: min(460px, 90vw); box-shadow: 0 6px 24px rgb(0 0 0 / .2); border-radius: var(--r); background: var(--bg) }
+}
+@media (min-width: 1024px) {
+  :root { --tab: 0px; --side: 268px }
+  body { padding-left: var(--side) }
+  .side { display: flex; flex-direction: column; gap: 4px; position: fixed; inset: 0 auto 0 0; width: var(--side); padding: 14px 12px; border-right: 1px solid var(--line); background: var(--bg); z-index: 35; overflow: hidden }
+  .side .brand { font-size: 21px; font-weight: 700; color: var(--ink); text-decoration: none; padding: 4px 10px 10px } .side .btn.red { text-decoration: none; margin-bottom: 8px }
+  .side nav { display: grid } .side nav a, .side .keys { display: flex; align-items: center; gap: 11px; min-height: 42px; padding: 0 10px; border-radius: 9px; color: var(--sub); text-decoration: none } .side nav a[aria-current=page] { color: var(--ink); font-weight: 700; background: var(--board) } .side nav a:hover, .side .keys:hover { background: var(--board); color: var(--ink) } .side .keys { font-size: 14px }
+  .side .stitle { margin-top: 10px; padding-left: 10px; color: var(--sub); font-size: 14px } .side .stitle .ib { width: 36px; height: 36px } .stree { flex: 1; min-height: 60px; overflow-y: auto; overscroll-behavior: contain; margin: 0 -4px; padding: 0 4px }
+  .stree .tree li > div { border: 0; border-radius: 8px } .stree .tree a { min-height: 38px; font-size: 15px } .stree .tree .tg { width: 28px; height: 38px } .stree .tree .n { padding: 4px 0 } .stree .tree .dot { height: 17px; width: 4px } .stree .tree .c { padding-right: 6px } .stree .tree div:has(> a[aria-current=page]) { background: var(--board) }
+  .app { max-width: 920px; padding-inline: 12px } .app.full { max-width: 1560px } .pad { padding-inline: 20px } .top { padding-inline: 12px }
+  .play, .recbar, .graph, .inkbar { left: var(--side) } .play > div { max-width: 1180px } .toasts { left: calc(var(--side) + 12px) } .ov { left: 0 }
+  .recscr { max-width: 860px } .clock { font-size: 84px } .sheet { max-width: 640px } .startbar { padding-bottom: 18px }
+  .app:has(.home) > .top { display: none } .home { padding-top: 18px }
+  .kbd { display: grid; gap: 2px; margin: 4px 0 8px } .kbd > div { display: grid; grid-template-columns: 170px 1fr; align-items: center; min-height: 34px } .kbd dd { margin: 0 } kbd { font: 13px/1.3 ui-monospace, Menlo, Consolas, monospace; padding: 3px 8px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 6px; background: var(--board); white-space: nowrap }
+  .cmp { width: 100%; font-size: 15px } .cmp thead th { position: sticky; top: 0; background: var(--bg); z-index: 2 } .cmp td { min-width: 150px; max-width: none } .cmp th:first-child { min-width: 128px; max-width: 150px } .cmp td button { flex-direction: column; gap: 4px } .wide { margin: 0; padding: 0 0 10px } .heat .h4, .heat td > * { min-width: 58px }
+}
+@media (min-width: 1240px) {
+  .home { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); column-gap: 44px !important; align-items: start } .app:has(.home) { max-width: 1240px } .home > .first { grid-row: span 12 } .home > .note { grid-column: 1 / -1 } .home > a.item { margin-bottom: 0 !important }
+  .two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(360px, 420px); gap: 8px; align-items: start } .two > aside { position: sticky; top: 52px; max-height: calc(100dvh - 52px); overflow-y: auto; overscroll-behavior: contain; border-left: 1px solid var(--line); padding-bottom: 24px; min-height: calc(100dvh - 176px) } .withbar .two > aside { max-height: calc(100dvh - 52px - 124px) }
+  .two > aside .seg { position: sticky; top: 0; z-index: 3 } .two > aside > .pad { padding-top: 14px } .two > main { max-width: 900px; width: 100%; justify-self: center }
+  .pdf2 > div { max-width: 1000px; width: 100%; justify-self: center } .docs2 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) } .docs2 textarea.in { min-height: calc(100dvh - 210px) !important }
+}
+@media print { body { padding-left: 0 } .side { display: none } }
+.sheet:focus-visible { outline: none }

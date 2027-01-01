@@ -6,12 +6,11 @@ import { Zip, ZipPassThrough, ZipDeflate, unzip, strToU8, strFromU8 } from 'ffla
 import { fileBlob, partBlob, putBin } from './bin'
 import { db, type FileRec, type Id, type Part } from './schema'
 import { DEVICE_KEYS, SECRET_KEYS } from './settings'
+import { KEEP_TOMB, mtOf, quietly, type Tomb } from './stamp'
 
 const LOG = 'backupLog'
 const SKIP = [...SECRET_KEYS, ...DEVICE_KEYS, LOG]
 const TABLES = ['pages', 'recordings', 'utterances', 'marks', 'refs', 'nodes', 'concepts', 'edges', 'mentions', 'rules', 'terms', 'members', 'docs', 'highlights', 'evolutions', 'reviews', 'settings'] as const
-/** 書き換えの新旧を比べられる表。読み込むとき、手元のほうが新しければ残す */
-const DATED = ['pages', 'refs', 'docs', 'evolutions', 'reviews']
 const FORMAT = 'zemilog-backup'
 const VOLUME = 120 * 1024 * 1024
 
@@ -58,6 +57,7 @@ export async function exportBackup(o: BackupOptions, onProgress?: (p: number) =>
     if (t === 'recordings' && !o.voices) rows = (rows as { speakers: object[] }[]).map((r) => ({ ...r, speakers: r.speakers.map((s) => ({ ...s, centroid: undefined })) }))
     z.text(`${t}.json`, rows)
   }
+  z.text('tombs.json', await db.tombs.where('at').above(Date.now() - KEEP_TOMB).toArray())
   const step = () => onProgress?.(++n / Math.max(1, pk.length + fk.length))
   for (const id of pk) {
     const p = await db.parts.get(id), blob = p && (await partBlob(p))
@@ -73,6 +73,17 @@ export async function exportBackup(o: BackupOptions, onProgress?: (p: number) =>
   return { blobs, ids }
 }
 
+const ASR = ['asr', 'asrEngine', 'asrProgress', 'asrStage', 'asrError', 'speakers', 'summary'] as const
+/** 手元と相手の行を重ねる。新しいほうを残し、片方でだけ済んだ文字起こしは失わない */
+function newer(t: string, mine: { id: Id } | undefined, theirs: { id: Id }): { id: Id } | null {
+  if (!mine) return theirs
+  const a = mtOf(mine), b = mtOf(theirs), take = b > a || (!a && !b)
+  if (t === 'recordings') {
+    const win = (take ? theirs : mine) as unknown as Record<string, unknown>, lose = (take ? mine : theirs) as unknown as Record<string, unknown>
+    if (win.asr !== 'done' && lose.asr === 'done') return { ...win, ...Object.fromEntries(ASR.map((k) => [k, lose[k]])) } as unknown as { id: Id }
+  }
+  return take ? theirs : null
+}
 /** 複数のバックアップを古い順に重ねて読み込む。同じ項目は新しいほうを残し、それ以外は今のデータに足す */
 export async function importBackup(input: Blob | Blob[]): Promise<{ recordings: number; pages: number; refs: number }> {
   const open = (b: Blob) => new Promise<Record<string, Uint8Array>>((ok, ng) => b.arrayBuffer().then((x) => unzip(new Uint8Array(x), (e, d) => (e ? ng(new Error('zip を読み取れませんでした')) : ok(d))), ng))
@@ -90,20 +101,26 @@ export async function importBackup(input: Blob | Blob[]): Promise<{ recordings: 
     const z = await open(blob), has = (k: string) => (x: { id: string }) => !!z[`${k}/${x.id}`]
     const parts = (read(z, 'parts.json') as Part[]).filter(has('audio')), files = (read(z, 'files.json') as FileRec[]).filter(has('files'))
     for (const [k, rows] of [['audio', parts], ['files', files]] as const) for (const x of rows) await putBin(x.id, new Blob([z[`${k}/${x.id}`] as Uint8Array<ArrayBuffer>]))
-    await db.transaction('rw', db.tables, async () => {
+    await quietly(() => db.transaction('rw', db.tables, async () => {
+      // 消した記録は両方を合わせ、それより古い行は読み込まない・手元からも外す
+      const theirs = read(z, 'tombs.json') as Tomb[], dead = new Map((await db.tombs.toArray()).map((d) => [d.id, d.at]))
+      for (const d of theirs) if (d.at > (dead.get(d.id) ?? 0)) { dead.set(d.id, d.at); await db.tombs.put(d) }
       for (const t of TABLES) {
-        let rows = read(z, `${t}.json`) as { id: Id; key: string; updatedAt?: number }[]
+        const rows = read(z, `${t}.json`) as { id: Id; key: string; asr?: string }[]
         if (t in seen) rows.forEach((r) => seen[t as keyof typeof seen].add(r.id))
-        if (t === 'settings') rows = rows.filter((r) => !SKIP.includes(r.key))
-        if (DATED.includes(t)) { const now = new Map(((await db.table(t).toArray()) as typeof rows).map((r) => [r.id, r.updatedAt ?? 0])); rows = rows.filter((r) => (now.get(r.id) ?? -1) <= (r.updatedAt ?? 0)) }
-        await db.table(t).bulkPut(rows)
+        // 設定は端末ごとに違ってよいので、手元にないものだけを入れる
+        if (t === 'settings') { const have = new Set((await db.settings.toCollection().primaryKeys()) as string[]); await db.settings.bulkPut(rows.filter((r) => !SKIP.includes(r.key) && !have.has(r.key)) as never[]); continue }
+        // 途中だった文字起こしは、端末をまたぐと続きから再開できない
+        if (t === 'recordings') for (const r of rows) if (r.asr === 'running' || r.asr === 'queued') r.asr = 'none'
+        const now = new Map(((await db.table(t).toArray()) as { id: Id }[]).map((r) => [r.id, r]))
+        await db.table(t).bulkPut(rows.flatMap((r) => { if ((dead.get(`${t}:${r.id}`) ?? 0) > mtOf(r)) return []; const x = newer(t, now.get(r.id), r); return x ? [x] : [] }))
+        const gone = theirs.filter((d) => d.id.startsWith(`${t}:`)).map((d) => ({ id: d.id.slice(t.length + 1), at: d.at })).filter((d) => { const m = now.get(d.id); return m && d.at > mtOf(m) })
+        if (gone.length) await db.table(t).bulkDelete(gone.map((d) => d.id))
       }
       await db.parts.bulkPut(parts); await db.files.bulkPut(files); got.push(...[...parts, ...files].map((x) => x.id))
-    })
+    }))
   }
   // 読み込んだものは、手元のファイルに控えがある
   await markDone(got, Math.max((await readLog())?.at ?? 0, list.at(-1)!.at))
-  // 途中だった文字起こしは、端末をまたぐと続きから再開できない
-  await db.recordings.where('asr').anyOf('running', 'queued').modify({ asr: 'none' })
   return { recordings: seen.recordings.size, pages: seen.pages.size, refs: seen.refs.size }
 }

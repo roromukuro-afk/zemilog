@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { db, type Page, type Recording } from '../db/schema'
 import { addPage, childrenOf, subtree } from '../db/ops'
 import { fmtDate, fmtDur } from '../lib/text'
-import { isIOS, isStandalone } from '../lib/device'
+import { isDesk, isIOS, isStandalone } from '../lib/device'
 import { BackupCard } from './Backup'
 import { go, mc, promptDlg } from './kit'
 
@@ -15,7 +15,7 @@ export async function createPage(parentId: string | null) {
 const openKey = 'zemilog-closed'
 const readClosed = (): string[] => { try { return JSON.parse(localStorage.getItem(openKey) ?? '[]') } catch { return [] } }
 
-export function Tree({ pages, recs, parent, depth = 0 }: { pages: Page[]; recs: Recording[]; parent: string | null; depth?: number }) {
+export function Tree({ pages, recs, parent, depth = 0, current }: { pages: Page[]; recs: Recording[]; parent: string | null; depth?: number; current?: string }) {
   const [closed, setClosed] = useState(readClosed)
   const kids = childrenOf(pages, parent)
   const toggle = (id: string) => { const n = closed.includes(id) ? closed.filter((x) => x !== id) : [...closed, id]; setClosed(n); try { localStorage.setItem(openKey, JSON.stringify(n)) } catch { /* 記憶できなくても表示は続ける */ } }
@@ -28,9 +28,9 @@ export function Tree({ pages, recs, parent, depth = 0 }: { pages: Page[]; recs: 
           <li key={p.id}>
             <div className={depth ? '' : 'root'} style={{ paddingLeft: Math.min(depth, 6) * 18 }}>
               {has ? <button className="tg" onClick={() => toggle(p.id)} aria-label={shut ? `${p.title}の子ページを開く` : `${p.title}の子ページを閉じる`} aria-expanded={!shut}>{shut ? <ChevronRight size={18} /> : <ChevronDown size={18} />}</button> : <span className="tg" />}
-              <a href={`#/p/${p.id}`}><i className="dot" style={{ background: mc(p.color), opacity: depth ? .45 : 1 }} /><span className="n" style={p.status === 'done' ? { color: 'var(--sub)' } : undefined}>{p.title}</span><span className="c num">{p.status === 'done' ? '完了' : p.status === 'paused' ? '休止' : ''}{n ? ` 録音${n}` : ''}</span></a>
+              <a href={`#/p/${p.id}`} aria-current={current === p.id ? 'page' : undefined}><i className="dot" style={{ background: mc(p.color), opacity: depth ? .45 : 1 }} /><span className="n" style={p.status === 'done' ? { color: 'var(--sub)' } : undefined}>{p.title}</span><span className="c num">{p.status === 'done' ? '完了' : p.status === 'paused' ? '休止' : ''}{n ? ` 録音${n}` : ''}</span></a>
             </div>
-            {has && !shut && <Tree pages={pages} recs={recs} parent={p.id} depth={depth + 1} />}
+            {has && !shut && <Tree pages={pages} recs={recs} parent={p.id} depth={depth + 1} current={current} />}
           </li>
         )
       })}
@@ -55,10 +55,11 @@ export function Home() {
   return (
     <div className="app">
       <header className="top"><h1 className="t" style={{ fontSize: 22 }}>ゼミログ</h1><a className="ib" href="#/settings" aria-label="設定"><Gear size={22} /></a></header>
-      <main className="pad col" style={{ gap: 30 }}>
+      <main className="pad col home" style={{ gap: 30 }}>
         {isIOS && !isStandalone && <AddToHome />}
         <BackupCard />
-        <section>
+        {isDesk && !d.pages.length && !d.recs.length && <section className="note col"><b>スマホのデータをこのパソコンで使うには</b><ol className="steps"><li>スマホのゼミログで、設定 &gt; データ &gt;「書き出す」を押す</li><li>保存先に iCloud Drive などを選ぶ</li><li>できた zip ファイルを、この画面に落とす</li></ol></section>}
+        <section className="first">
           <div className="row" style={{ minHeight: 48 }}><h2 className="grow">研究テーマ</h2>{!!d.pages.length && <button className="btn sm" onClick={() => createPage(null)}><Plus size={17} />テーマ</button>}</div>
           {d.pages.length ? <Tree pages={d.pages} recs={d.recs} parent={null} /> : (
             <div className="empty note"><p>研究テーマを作ると、録音・文献・論点・資料をまとめて管理できます。テーマの下には子ページを何段でも作れます。</p><button className="btn pri" onClick={() => createPage(null)}><Plus size={18} />最初のテーマを作る</button></div>

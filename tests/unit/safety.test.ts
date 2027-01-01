@@ -4,12 +4,13 @@ import { exportBackup, importBackup, markDone, pending } from '../../src/db/back
 import { getBin, putBin } from '../../src/db/bin'
 import { addPage, emptyRef, newRecording, touchPage } from '../../src/db/ops'
 import { db, type Utterance } from '../../src/db/schema'
+import { quietly } from '../../src/db/stamp'
 import { purge, purgeExpired, restore, trashConcept, trashMark, trashNode, trashPage, trashRecording, trashRef } from '../../src/db/trash'
-const clear = () => Promise.all(db.tables.map((t) => t.clear()))
+const clear = () => quietly(() => Promise.all(db.tables.map((t) => t.clear())))
 beforeEach(clear)
 // 項目の並び順の違いは無視して中身だけを比べる
-const canon = (v: unknown): unknown => (Array.isArray(v) ? v.map(canon) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, x]) => [k, canon(x)])) : v)
-const snapshot = async () => JSON.stringify(await Promise.all(db.tables.filter((t) => !['trash', 'bin'].includes(t.name)).map(async (t) => [t.name, (await t.toArray()).map(canon).sort((a, b) => JSON.stringify(a) < JSON.stringify(b) ? -1 : 1)])))
+const canon = (v: unknown): unknown => (Array.isArray(v) ? v.map(canon) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).filter(([k]) => k !== 'mt').sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, x]) => [k, canon(x)])) : v)
+const snapshot = async () => JSON.stringify(await Promise.all(db.tables.filter((t) => !['trash', 'bin', 'tombs'].includes(t.name)).map(async (t) => [t.name, (await t.toArray()).map(canon).sort((a, b) => JSON.stringify(a) < JSON.stringify(b) ? -1 : 1)])))
 async function seed(id = 'r1', pageId: string | null = null, size = 9_000_000) {
   await db.recordings.add(newRecording({ id, title: `録音${id}`, pageId, duration: 60, speakers: [{ id: 'S1', color: 0, seconds: 60 }] }))
   await db.parts.add({ id: `p-${id}`, recordingId: id, idx: 0, offset: 0, duration: 60, mime: 'audio/mp4', size, state: 'closed' }); await putBin(`p-${id}`, new Blob([new Uint8Array(size).fill(id.charCodeAt(1))]))

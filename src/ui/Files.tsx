@@ -10,14 +10,17 @@ import { llmReady } from '../ai/llm'
 import { clean, readFile, type Engine } from '../ai/ocr'
 import { shortCite } from '../lib/bib'
 import { docxHtml, isDocx, isImage, isPdf, openPdf, shareOrSave } from '../lib/files'
+import { isDesk, TWO } from '../lib/device'
+import { useWide } from './Side'
 import { back, Busy, Sheet, toast, undoToast, useBlobUrl, useDraft, useTask } from './kit'
 
 export const INK = ['黄', '桃', '青', '緑']
 export function FileView({ id, query }: { id: string; query: URLSearchParams }) {
+  const two = useWide(TWO)
   const f = useLiveQuery(async () => (await db.files.get(id)) ?? null, [id]), ref = useLiveQuery(() => db.refs.filter((r) => r.fileIds.includes(id)).first(), [id])
   if (f === undefined) return <div className="app" />
   if (!f) return <div className="app"><p className="empty">ファイルが見つかりません。</p></div>
-  return <div className="app"><header className="top"><button className="ib" aria-label="戻る" onClick={() => back(ref ? `ref/${ref.id}` : 'refs')}><ChevronLeft size={24} /></button><h1 className="t" style={{ fontSize: 16 }}>{f.name}</h1><button className="ib" aria-label="共有・保存" onClick={() => fileBlob(f).then((b) => shareOrSave(b, f.name))}><Share2 size={20} /></button></header>
+  return <div className={`app${two && isPdf(f.mime, f.name) ? ' full' : ''}`}><header className="top"><button className="ib" aria-label="戻る" onClick={() => back(ref ? `ref/${ref.id}` : 'refs')}><ChevronLeft size={24} /></button><h1 className="t" style={{ fontSize: 16 }}>{f.name}</h1><button className="ib" aria-label="共有・保存" onClick={() => fileBlob(f).then((b) => shareOrSave(b, f.name))}><Share2 size={20} /></button></header>
     <main className="pad">{isPdf(f.mime, f.name) ? <PdfView f={f} source={ref} page={Number(query.get('p')) || 0} open={query.get('h')} /> : isImage(f.mime) ? <><Img f={f} /><ReadText f={f} /></> : isDocx(f.mime, f.name) ? <DocxView f={f} /> : f.text ? <pre style={{ whiteSpace: 'pre-wrap', font: 'inherit' }}>{f.text}</pre> : <p className="empty">この形式は表示できません。右上のボタンから別のアプリで開けます。</p>}</main></div>
 }
 const Img = ({ f }: { f: FileRec }) => { const u = useBlobUrl(useLiveQuery(() => fileBlob(f), [f.id])); return u ? <img className="photo" src={u} alt={f.name} /> : null }
@@ -46,7 +49,7 @@ export function bands(rs: Rect[]): Rect[] {
 }
 interface Picked { text: string; pages: { page: number; rects: Rect[]; text: string }[] }
 function PdfView({ f, source, page, open }: { f: FileRec; source?: Ref; page: number; open: string | null }) {
-  const [doc, setDoc] = useState<PDFDocumentProxy | null>(null), [err, setErr] = useState(''), [ratio, setRatio] = useState(1.414), [sel, setSel] = useState<Picked | null>(null), [cur, setCur] = useState<string | null>(open), [list, setList] = useState(false), root = useRef<HTMLDivElement>(null)
+  const [doc, setDoc] = useState<PDFDocumentProxy | null>(null), [err, setErr] = useState(''), [ratio, setRatio] = useState(1.414), [sel, setSel] = useState<Picked | null>(null), [cur, setCur] = useState<string | null>(open), [list, setList] = useState(false), root = useRef<HTMLDivElement>(null), two = useWide(TWO)
   const hs = useLiveQuery(() => db.highlights.where('fileId').equals(f.id).toArray(), [f.id], [] as Highlight[])
   const by = useMemo(() => { const m = new Map<number, Highlight[]>(); hs.forEach((h) => m.set(h.page, [...(m.get(h.page) ?? []), h])); return m }, [hs])
   useEffect(() => { let d: PDFDocumentProxy | null = null, gone = false; fileBlob(f).then(openPdf).then(async (x) => { d = x; if (gone) return void x.loadingTask.destroy(); const v = (await x.getPage(1)).getViewport({ scale: 1 }); setRatio(v.height / v.width); setDoc(x) }).catch((e) => setErr((e as Error).name === 'PasswordException' ? 'パスワード付きのPDFは表示できません。' : 'このPDFを開けませんでした。')); return () => { gone = true; void d?.loadingTask.destroy() } }, [f.id])
@@ -73,13 +76,15 @@ function PdfView({ f, source, page, open }: { f: FileRec; source?: Ref; page: nu
   if (err) return <p className="empty">{err}</p>
   if (!doc) return <p className="empty">読み込んでいます</p>
   const now = hs.find((h) => h.id === cur), quote = (h: { text: string; page: number }) => `「${h.text}」（${source ? `${shortCite(source)}, ` : ''}p. ${h.page}）`
-  return <>
-    {f.text.trim().length < 20 * Math.min(3, doc.numPages) ? <><p className="note">このPDFには文字の情報がない（スキャン画像の）ため、線引きはできません。文字を読み取ると、検索できるようになります。</p><ReadText f={f} /></> : <div className="row" style={{ marginBottom: 10, minHeight: 42 }}><span className="tiny grow">文字を長押しで選ぶと、線を引けます</span>{!!hs.length && <button className="btn sm" onClick={() => setList(true)}><Highlighter size={16} />線の一覧 {hs.length}</button>}</div>}
+  const lines = <div>{[...hs].sort((a, b) => a.page - b.page || a.rects[0][1] - b.rects[0][1]).map((h) => <button className="act" key={h.id} onClick={() => { setList(false); document.getElementById(`pg-${h.page}`)?.scrollIntoView({ block: 'start' }); setCur(h.id) }}><HighlightText h={h} /></button>)}</div>
+  return <div className={two ? 'two pdf2' : ''}><div>
+    {f.text.trim().length < 20 * Math.min(3, doc.numPages) ? <><p className="note">このPDFには文字の情報がない（スキャン画像の）ため、線引きはできません。文字を読み取ると、検索できるようになります。</p><ReadText f={f} /></> : <div className="row" style={{ marginBottom: 10, minHeight: 42 }}><span className="tiny grow">{isDesk ? '文字をなぞって選ぶと、線を引けます' : '文字を長押しで選ぶと、線を引けます'}</span>{!!hs.length && !two && <button className="btn sm" onClick={() => setList(true)}><Highlighter size={16} />線の一覧 {hs.length}</button>}</div>}
     <div ref={root}>{Array.from({ length: doc.numPages }, (_, i) => <PdfPage key={i} doc={doc} n={i + 1} ratio={ratio} hs={by.get(i + 1)} cur={cur} tap={tap} />)}</div>
+    </div>{two && <aside><div className="pad"><h2>引いた線{!!hs.length && <small className="tiny num">　{hs.length}</small>}</h2>{hs.length ? lines : <p className="sub">線を引くと、ここに並びます。押すとその場所へ移り、メモを書けます。</p>}</div></aside>}
     {sel && <div className="inkbar" role="toolbar" aria-label="選んだ文字の操作">{INK.map((l, i) => <button key={l} className={`ink i${i}`} aria-label={`${l}の線を引く`} onPointerDown={(e) => e.preventDefault()} onClick={() => draw(i)} />)}<button className="btn sm" onPointerDown={(e) => e.preventDefault()} onClick={() => navigator.clipboard.writeText(quote({ text: sel.text, page: sel.pages[0].page })).then(() => toast('出典つきでコピーしました'))}><Copy size={16} />引用</button></div>}
-    {list && <Sheet title="引いた線" onClose={() => setList(false)}><div>{[...hs].sort((a, b) => a.page - b.page || a.rects[0][1] - b.rects[0][1]).map((h) => <button className="act" key={h.id} onClick={() => { setList(false); document.getElementById(`pg-${h.page}`)?.scrollIntoView({ block: 'start' }); setCur(h.id) }}><HighlightText h={h} /></button>)}</div></Sheet>}
+    {list && <Sheet title="引いた線" onClose={() => setList(false)}>{lines}</Sheet>}
     {now && <HighlightSheet key={now.id} h={now} quote={quote(now)} onClose={() => setCur(null)} />}
-  </>
+  </div>
 }
 export const HighlightText = ({ h }: { h: Highlight }) => <span className="grow" style={{ overflowWrap: 'anywhere' }}><mark className={`hl i${h.color}`}>{h.text.length > 120 ? h.text.slice(0, 120) + '…' : h.text}</mark> <span className="tiny num">p.{h.page}</span>{h.note && <><br /><span className="sub">{h.note}</span></>}</span>
 function HighlightSheet({ h, quote, onClose }: { h: Highlight; quote: string; onClose: () => void }) {

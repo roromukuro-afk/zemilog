@@ -20,6 +20,8 @@ import { AddNodeSheet, addNode, NodeTree } from './Nodes'
 import { PagePicker } from './PageView'
 import { LABELS, MarkRow } from './RecordScreen'
 import { SubtitleSheet } from './Subtitles'
+import { useWide } from './Side'
+import { TWO } from '../lib/device'
 import { Act, Busy, confirmDlg, errText, Field, go, mc, promptDlg, Sheet, Tabs, toast, undoToast, useTask } from './kit'
 
 const usePlayer = () => useSyncExternalStore(player.subscribe, player.getSnapshot)
@@ -28,7 +30,7 @@ type Tab = 'text' | 'marks' | 'nodes' | 'docs'
 export function RecordingView({ id, query }: { id: string; query: URLSearchParams }) {
   const st = useSettings(), task = useTask()
   const [tab, setTab] = useState<Tab>((query.get('tab') as Tab) || 'text')
-  const [menu, setMenu] = useState(false), [move, setMove] = useState(false), [people, setPeople] = useState(false), [making, setMaking] = useState(false), [adding, setAdding] = useState(false), [subs, setSubs] = useState(false), [talk, setTalk] = useState(false)
+  const [menu, setMenu] = useState(false), [move, setMove] = useState(false), [people, setPeople] = useState(false), [making, setMaking] = useState(false), [adding, setAdding] = useState(false), [subs, setSubs] = useState(false), two = useWide(TWO), [talk, setTalk] = useState(false)
   const rec = useLiveQuery(async () => (await db.recordings.get(id)) ?? null, [id])
   const utts = useLiveQuery(() => db.utterances.where('recordingId').equals(id).sortBy('start'), [id])
   const marks = useLiveQuery(() => db.marks.where('recordingId').equals(id).sortBy('t'), [id], [])
@@ -49,19 +51,10 @@ export function RecordingView({ id, query }: { id: string; query: URLSearchParam
   const exportAudio = () => { setMenu(false); void task.run('音声ファイルを作っています', async () => { const ps = await db.parts.where('recordingId').equals(id).sortBy('idx'); const src = (await Promise.all(ps.map(async (p) => ({ blob: await partBlob(p), offset: p.offset })))).filter((x): x is { blob: Blob; offset: number } => !!x.blob); const b = await joinParts(src); await shareOrSave(b, `${rec.title}.${extFor(b.type || ps[0].mime)}`) }) }
   const exportText = async () => { setMenu(false); await shareOrSave(new Blob([await transcriptMarkdown(rec, { fillers: st.hideFillers })], { type: 'text/plain' }), `${rec.title}.txt`) }
   const remove = async () => { setMenu(false); if (await confirmDlg(`「${rec.title}」を削除しますか？`, '音声、文字起こし、メモ、論点をごみ箱へ移します。30日間は元に戻せます。', '削除')) { player.stop(); if (busy) await cancel(id); undoToast('録音', await trashRecording(id)); go(rec.pageId ? `p/${rec.pageId}` : '', true) } }
-  return (
-    <div className="app withbar">
-      <header className="top"><a className="ib" href={rec.pageId ? `#/p/${rec.pageId}?tab=recs` : '#/'} aria-label="戻る"><ChevronLeft size={24} /></a><span className="t" /><button className="ib" aria-label="録音の操作" onClick={() => setMenu(true)}><MoreHorizontal size={22} /></button></header>
-      <div className="pad" style={{ paddingBottom: 8 }}>
-        {!!path.length && <nav className="crumb" aria-label="階層">{path.map((p, i) => <span key={p.id}>{i ? '/ ' : ''}<a href={`#/p/${p.id}`}>{p.title}</a></span>)}</nav>}
-        <h1 style={{ overflowWrap: 'anywhere' }}>{rec.title}</h1>
-        <p className="tiny num">{fmtDate(rec.createdAt, true)}　{fmtDur(rec.duration)}{rec.recovered ? '　異常終了から復旧' : ''}</p>
-        {!!rec.gaps.length && <p className="note warn" style={{ marginTop: 8 }}>録音できていない区間: {rec.gaps.map((g) => `${fmtTime(g.start)}〜${fmtTime(g.end)}`).join('、')}（{rec.gaps[0].reason}）</p>}
-      </div>
-      <Tabs cur={tab} set={pickTab} tabs={[{ id: 'text', label: '文字起こし' }, { id: 'marks', label: 'メモ・しおり', n: marks.length }, { id: 'nodes', label: '論点', n: nodes.length }, { id: 'docs', label: '資料', n: docs.length }]} />
-      <main className="pad" style={{ paddingTop: 14 }}>
-        <Busy t={task} />
-        {tab === 'text' && <>
+  const TABS: { id: Tab; label: string; n?: number }[] = [{ id: 'text', label: '文字起こし' }, { id: 'marks', label: 'メモ・しおり', n: marks.length }, { id: 'nodes', label: '論点', n: nodes.length }, { id: 'docs', label: '資料', n: docs.length }]
+  // 広い画面では文字起こしを出したまま、右にメモ・論点・資料を並べる
+  const side: Tab = tab !== 'text' ? tab : nodes.length || !marks.length ? 'nodes' : 'marks'
+  const main = <>
           {rec.status === 'recording' && <p className="empty">録音中です。終わると文字起こしが始まります。<a className="btn" href="#/rec">録音画面へ</a></p>}
           {busy && <div className="note col" style={{ marginBottom: 14 }}><div className="row"><span className="grow">{rec.asr === 'queued' ? '文字起こしの順番を待っています' : rec.asrStage || '文字起こし中'}</span><span className="num">{Math.round((rec.asrProgress ?? 0) * 100)}%</span></div><div className="bar"><i style={{ width: `${(rec.asrProgress ?? 0) * 100}%` }} /></div><div className="row"><span className="tiny grow">この画面を開いたままにしてください。閉じても、次に開いたとき続きから再開します。</span><button className="btn sm" onClick={() => cancel(id)}>中止</button></div></div>}
           {rec.asr === 'error' && <div className="note warn col" style={{ marginBottom: 14 }}><span>{rec.asrError}</span><div className="row"><button className="btn sm" onClick={() => enqueue(id)}>もう一度</button><a className="btn sm" href="#/settings">設定を開く</a></div></div>}
@@ -72,16 +65,28 @@ export function RecordingView({ id, query }: { id: string; query: URLSearchParam
             <button className="chip" disabled={!!task.busy} onClick={() => { pickTab('nodes'); if (!nodes.length) void organize() }}><ListTree size={16} />論点に整理</button><button className="chip" disabled={!!task.busy} onClick={network}><GitBranch size={16} />用語のつながり</button><button className="chip" onClick={() => setMaking(true)}><FileText size={16} />資料を作る</button>
           </div><Transcript rec={rec} utts={utts} marks={marks} focus={query.get('u') ?? (query.get('t') ? utts.findLast((u) => u.start <= Number(query.get('t')) + .5)?.id ?? null : null)} find={query.get('q') ?? ''} hideFillers={st.hideFillers} /></>}
           {rec.asr === 'done' && !utts.length && <p className="empty">話し声が見つかりませんでした。</p>}
-        </>}
-        {tab === 'marks' && <MarksTab rec={rec} marks={marks} />}
-        {tab === 'nodes' && <>
+        </>
+  const pane = (t: Tab) => <>
+        {t === 'marks' && <MarksTab rec={rec} marks={marks} />}
+        {t === 'nodes' && <>
           <div className="row wrap" style={{ marginBottom: 10 }}><button className="btn" disabled={!!task.busy || !utts.length} onClick={async () => { if (nodes.some((n) => n.origin !== 'manual') && !(await confirmDlg('整理し直しますか？', '自動で作った項目を作り直します。手で加えた項目と直した項目は残ります。', '整理し直す', false))) return; void organize() }}><ListTree size={18} />{nodes.length ? '整理し直す' : '論点に整理'}</button><button className="btn" onClick={() => setAdding(true)}><Plus size={18} />項目を足す</button></div>
           {!ai && !!utts.length && <p className="tiny" style={{ marginBottom: 8 }}>AIが未設定のため、「〜でしょうか」「〜にしましょう」などの手がかり語から下書きを作ります。</p>}
           {rec.summary && <div className="note" style={{ marginBottom: 12 }}>{rec.summary}</div>}
           <NodeTree rec={rec} nodes={nodes} />{!nodes.length && <p className="empty">論点・主張・根拠・反論・決定・宿題の木に整理します。</p>}
         </>}
-        {tab === 'docs' && <><button className="btn" disabled={!utts.length && !marks.length} onClick={() => setMaking(true)}><Plus size={18} />資料を作る</button>{docs.map((d) => <a className="item" key={d.id} href={`#/d/${d.id}`}><FileText size={20} color="var(--sub)" /><span className="grow n">{d.title}</span></a>)}{!docs.length && <p className="empty">この回の議事録、レジュメ、スライドなどを作れます。</p>}</>}
-      </main>
+        {t === 'docs' && <><button className="btn" disabled={!utts.length && !marks.length} onClick={() => setMaking(true)}><Plus size={18} />資料を作る</button>{docs.map((d) => <a className="item" key={d.id} href={`#/d/${d.id}`}><FileText size={20} color="var(--sub)" /><span className="grow n">{d.title}</span></a>)}{!docs.length && <p className="empty">この回の議事録、レジュメ、スライドなどを作れます。</p>}</>}
+  </>
+  return (
+    <div className={`app withbar${two ? ' full' : ''}`}>
+      <header className="top"><a className="ib" href={rec.pageId ? `#/p/${rec.pageId}?tab=recs` : '#/'} aria-label="戻る"><ChevronLeft size={24} /></a><span className="t" /><button className="ib" aria-label="録音の操作" onClick={() => setMenu(true)}><MoreHorizontal size={22} /></button></header>
+      <div className="pad" style={{ paddingBottom: 8 }}>
+        {!!path.length && <nav className="crumb" aria-label="階層">{path.map((p, i) => <span key={p.id}>{i ? '/ ' : ''}<a href={`#/p/${p.id}`}>{p.title}</a></span>)}</nav>}
+        <h1 style={{ overflowWrap: 'anywhere' }}>{rec.title}</h1>
+        <p className="tiny num">{fmtDate(rec.createdAt, true)}　{fmtDur(rec.duration)}{rec.recovered ? '　異常終了から復旧' : ''}</p>
+        {!!rec.gaps.length && <p className="note warn" style={{ marginTop: 8 }}>録音できていない区間: {rec.gaps.map((g) => `${fmtTime(g.start)}〜${fmtTime(g.end)}`).join('、')}（{rec.gaps[0].reason}）</p>}
+      </div>
+      {two ? <div className="two"><main className="pad">{main}</main><aside><Tabs cur={side} set={pickTab} tabs={TABS.slice(1)} /><div className="pad"><Busy t={task} />{pane(side)}</div></aside></div>
+        : <><Tabs cur={tab} set={pickTab} tabs={TABS} /><main className="pad" style={{ paddingTop: 14 }}><Busy t={task} />{tab === 'text' ? main : pane(tab)}</main></>}
       {rec.status === 'saved' && rec.duration > 0 && <PlayBar rec={rec} utts={utts} marks={marks} />}
       {menu && <Sheet title={rec.title} onClose={() => setMenu(false)}><div>
         <Act icon={<Pencil size={20} />} onClick={async () => { setMenu(false); const t = await promptDlg('題名を変える', '題名', rec.title); if (t) await db.recordings.update(id, { title: t }) }}>題名を変える</Act>
@@ -214,7 +219,7 @@ const Row = memo(function Row({ u, name, color, now, editing, sus, find, hideFil
   return (
     <div className={`u${now ? ' now' : ''}`} id={`u-${u.id}`} style={{ '--c': color } as React.CSSProperties}>
       <div className="h"><button className="who" onClick={() => setWho(u)} aria-label={`話者 ${name}。変更する`}>{name}</button><button className="tm" onClick={() => play(u.start)} aria-label={`${fmtTime(u.start)}から再生`}>{fmtTime(u.start)}</button><span className="grow" />{!editing && <button className="tm" aria-label="この発言を編集" onClick={() => setEdit(u.id)}><Pencil size={15} /></button>}</div>
-      {editing ? <><textarea ref={ref} value={t} rows={Math.max(2, Math.ceil(t.length / 20))} aria-label="発言の内容" onChange={(e) => setT(e.target.value)} />
+      {editing ? <><textarea ref={ref} value={t} rows={Math.max(2, Math.ceil(t.length / 20))} aria-label="発言の内容" onChange={(e) => setT(e.target.value)} onKeyDown={(e) => { if (e.nativeEvent.isComposing) return; if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save(u, t) } if (e.key === 'Escape') { e.preventDefault(); setEdit(null) } }} />
         <div className="chips" style={{ paddingTop: 8 }}><button className="chip on" onClick={() => save(u, t)}><Check size={16} />保存</button><button className="chip" onClick={() => play(u.start)}><Play size={15} />聞く</button><button className="chip" onClick={() => setNode(u)}><NotebookPen size={15} />論点へ</button><button className="chip" onClick={split}><Scissors size={15} />ここで分ける</button><button className="chip" onClick={merge}><Merge size={15} />前とつなぐ</button><button className="chip" onClick={() => setEdit(null)}>取り消す</button></div></>
         : <div className="x" onClick={(e) => { if ((e.target as HTMLElement).tagName !== 'MARK' && !getSelection()?.toString()) setEdit(u.id) }}><Text u={u} sus={sus} find={find} hideFillers={hideFillers} pick={(s) => setSel({ u, s })} /></div>}
     </div>

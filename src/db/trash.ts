@@ -5,6 +5,7 @@
 import { delBin, putBin } from './bin'
 import { db, uid, type Id, type Ref } from './schema'
 import { subtree } from './ops'
+import { quietly } from './stamp'
 
 export const KEEP_DAYS = 30
 type TableName = 'pages' | 'recordings' | 'parts' | 'utterances' | 'marks' | 'nodes' | 'segments' | 'mentions' | 'files' | 'refs' | 'docs' | 'concepts' | 'edges' | 'highlights' | 'evolutions' | 'reviews'
@@ -17,10 +18,13 @@ export interface TrashItem {
 }
 const TABLES = () => [db.trash, db.pages, db.recordings, db.parts, db.utterances, db.marks, db.nodes, db.segments, db.mentions, db.files, db.refs, db.docs, db.concepts, db.edges, db.highlights, db.evolutions, db.reviews, db.rules, db.terms, db.chunks, db.bin]
 
+/** 丸ごと消すもの。ほかの端末やバックアップに残っていれば、読み込んだときに戻せる */
+const WHOLE = new Set<TrashItem['kind']>(['録音', 'テーマ', '文献', '資料', '比較表'])
 async function move(kind: TrashItem['kind'], title: string, rows: TrashItem['rows'], links: TrashItem['links'] = []): Promise<Id> {
   const item: TrashItem = { id: uid(), kind, title: title || '（題名なし）', at: Date.now(), rows, links }
   await db.trash.add(item)
-  for (const [t, list] of Object.entries(rows)) await db.table(t).bulkDelete(list.map((r) => r.id))
+  const go = async () => { for (const [t, list] of Object.entries(rows)) await db.table(t).bulkDelete(list.map((r) => r.id)) }
+  await (WHOLE.has(kind) ? quietly(go) : go())
   return item.id
 }
 export async function trashRecording(id: Id): Promise<Id> {
@@ -77,7 +81,8 @@ export async function restore(id: Id) {
   await db.transaction('rw', TABLES(), async () => {
     const t = await db.trash.get(id)
     if (!t) return
-    for (const [name, list] of Object.entries(t.rows)) await db.table(name).bulkPut(list)
+    const back = async () => { for (const [name, list] of Object.entries(t.rows)) await db.table(name).bulkPut(list) }
+    await (WHOLE.has(t.kind) ? quietly(back) : back())
     for (const l of t.links) if (await db.table(l.table).get(l.id)) await db.table(l.table).update(l.id, { [l.field]: l.value })
     const pages = new Set((await db.pages.toCollection().primaryKeys()) as Id[])
     for (const p of t.rows.pages ?? []) { const x = (await db.pages.get(p.id))!; if (x.parentId && !pages.has(x.parentId)) await db.pages.update(p.id, { parentId: null }) }

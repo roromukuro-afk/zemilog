@@ -1,7 +1,6 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { ChevronLeft, ChevronRight, Download, Plus, Trash2, Upload } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { importBackup } from '../db/backup'
 import { db, uid, type Member, type Rule } from '../db/schema'
 import { setSetting, useSettings, type Settings as S } from '../db/settings'
 import { listModels } from '../ai/gemini'
@@ -11,7 +10,7 @@ import { testSpeech, testText } from '../ai/selftest'
 import { applyRulesToAll, kick } from '../ai/transcribe'
 import { deleteModels, downloadModels, FULL_SET, modelReady, SPEAKER_SET } from '../engine/models'
 import { fmtDate, fmtSize, fmtTime } from '../lib/text'
-import { BackupSheet } from './Backup'
+import { BackupSheet, runImport } from './Backup'
 import { Busy, confirmDlg, errText, Field, promptDlg, Sheet, Switch, toast, useDraft, useTask } from './kit'
 
 const Row = ({ label, sub, children }: { label: string; sub?: string; children: React.ReactNode }) => <div className="row" style={{ minHeight: 52, borderBottom: '1px solid var(--line)', padding: '8px 0' }}><span className="grow">{label}{sub && <><br /><span className="tiny">{sub}</span></>}</span>{children}</div>
@@ -67,9 +66,10 @@ export function Settings() {
           <Row label="「えーと」「あのー」を隠す" sub="元の文字は残ります"><Switch label="えーと、あのーを隠す" on={s.hideFillers} set={(v) => set('hideFillers', v)} /></Row>
           <div className="f"><span>画面の明るさ</span><div className="chips">{([['auto', '端末に合わせる'], ['light', '明るい'], ['dark', '暗い']] as const).map(([k, l]) => <button key={k} className="chip" aria-pressed={s.theme === k} onClick={() => set('theme', k)}>{l}</button>)}</div></div></section>
         <section className="col"><h2>データ</h2><p className="sub">録音も文献もこの端末のブラウザーだけに保存されます。機種変更や故障に備えて、録音が増えたらホームでお知らせするので、書き出してください。読み込むときは、これまでのファイルをまとめて選べます。</p>
+          <details><summary className="sub" style={{ minHeight: 40 }}>スマホとパソコンの両方で使う</summary><ol className="steps" style={{ lineHeight: 1.75 }}><li>片方で「書き出す」を押し、iCloud Drive などに保存します。</li><li>もう片方で「読み込む」を押して、そのファイルを選びます（パソコンなら画面に落とすだけ）。</li><li>直したら、同じことを逆向きに行います。</li></ol><p className="tiny">自動では同期しません。両方で直した場合は、発言やメモの1件ごとに新しいほうが残ります。片方で録音・テーマ・文献を丸ごと消しても、もう片方に残っていれば読み込んだときに戻ります。AIのキーと音声モデルは、端末ごとに設定してください。</p></details>
           {use && <Row label="使用量" sub={use.persisted ? '自動削除から保護されています' : 'ブラウザーが自動で削除する可能性があります'}><span className="num">{fmtSize(use.usage ?? 0)}</span>{!use.persisted && <button className="btn sm" onClick={async () => { const ok = await navigator.storage.persist(); refresh(); toast(ok ? '保護しました' : 'ホーム画面に追加すると保護されます', undefined, 5000) }}>保護する</button>}</Row>}
           <div className="row"><button className="btn grow" disabled={!!t.busy} onClick={() => setExp(true)}><Download size={18} />書き出す</button><button className="btn grow" disabled={!!t.busy} onClick={() => file.current?.click()}><Upload size={18} />読み込む</button></div>
-          <input ref={file} hidden type="file" multiple accept=".zip,application/zip" onChange={(e) => { const f = [...(e.target.files ?? [])]; e.target.value = ''; if (f.length) void t.run('読み込んでいます', async () => { const r = await importBackup(f); toast(`テーマ${r.pages}件、録音${r.recordings}件、文献${r.refs}件を読み込みました`); refresh() }) }} />
+          <input ref={file} hidden type="file" multiple accept=".zip,application/zip" onChange={(e) => { const f = [...(e.target.files ?? [])]; e.target.value = ''; if (f.length) void runImport(t, f).then(refresh) }} />
           <Link href="#/settings/trash" label="ごみ箱" n={`${counts?.trash ?? 0}件`} />
           <details><summary className="sub" style={{ minHeight: 40 }}>詳細設定</summary><Text k="modelBase" label="音声モデルの配布元" /></details>
           <p className="tiny">端末内の文字起こしには SenseVoiceSmall（FunAudioLLM）、話者分離には pyannote segmentation 3.0 と 3D-Speaker CAM++、文字の読み取りには PP-OCRv5 を使っています。</p></section>

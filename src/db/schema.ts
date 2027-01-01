@@ -1,4 +1,5 @@
 import Dexie, { type EntityTable, type Table } from 'dexie'
+import { installStamps } from './stamp'
 
 export type Id = string
 
@@ -105,6 +106,7 @@ export class ZemiDB extends Dexie {
   reviews!: EntityTable<Review, 'id'>
   /** Claude アプリに手渡しで頼んでいる依頼と、預かった返事（バックアップには含めない） */
   chats!: EntityTable<{ id: string; title: string; text: string; schema: object; route: string; at: number; reply?: string }, 'id'>
+  tombs!: EntityTable<import('./stamp').Tomb, 'id'>
   trash!: EntityTable<import('./trash').TrashItem, 'id'>
   bin!: Table<{ id: Id; seq: number; data: ArrayBuffer }, [string, number]>
   constructor(name = 'zemilog') {
@@ -134,6 +136,8 @@ export class ZemiDB extends Dexie {
     this.version(4).stores({ highlights: 'id, fileId' })
     this.version(5).stores({ evolutions: 'id', reviews: 'id, pageId, updatedAt' })
     this.version(6).stores({ chats: 'id, at' })
+    this.version(7).stores({ tombs: 'id, at' })
+    installStamps(this)
   }
 }
 export const db = new ZemiDB()

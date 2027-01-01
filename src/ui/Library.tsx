@@ -52,6 +52,20 @@ async function saveRef(p: Partial<Ref>, pageId?: string): Promise<{ id: string; 
   await db.refs.add(r); void linkRef(r.id)
   return { id: r.id, merged: false }
 }
+/** PDF・Word・画像などを文献として登録する。書誌情報は DOI か題名から補う */
+export async function addFiles(fs: File[], pageId?: string, onDone?: (n: number) => void): Promise<string> {
+  let last = ''
+  for (const [n, f] of fs.entries()) {
+    onDone?.(n)
+    if (/\.bib$/i.test(f.name)) { for (const m of parseBibtex(await f.text())) last = (await saveRef(m, pageId)).id; continue }
+    const x = await storeFile(f)
+    if (x.warning) toast(x.warning, undefined, 6000)
+    const doi = isPdf(f.type, f.name) ? findDoi(x.first) || (findArxiv(x.first) ? `arXiv:${findArxiv(x.first)}` : '') : ''
+    const m = (doi ? await lookup(doi).catch(() => null) : null) ?? (isPdf(f.type, f.name) && x.title ? await findByTitle(x.title).catch(() => null) : null)
+    last = (await saveRef({ type: isPdf(f.type, f.name) && (m?.title || x.author) ? 'article' : 'file', title: x.title || f.name.replace(/\.[^.]+$/, ''), authors: x.author.split(/\s*[;；、]\s*|\s+and\s+/).filter(Boolean), ...Object.fromEntries(Object.entries(m ?? {}).filter(([, v]) => v && (!Array.isArray(v) || v.length))), fileIds: [x.id] }, pageId)).id
+  }
+  return last
+}
 const isId = (s: string) => /@\w+\s*\{/.test(s) || !!findDoi(s) || !!findArxiv(s) || /^https?:/.test(s) || /^[\d-]{10,17}[\dXx]?$/.test(s)
 export function AddRef({ pageId, onClose }: { pageId?: string; onClose: () => void }) {
   const [text, setText] = useState(''), [busy, setBusy] = useState(''), file = useRef<HTMLInputElement>(null), [found, setFound] = useState<Meta[] | null>(null), [added, setAdded] = useState<number[]>([])
@@ -67,18 +81,7 @@ export function AddRef({ pageId, onClose }: { pageId?: string; onClose: () => vo
     return r.id
   })
   const pick = async (m: Meta, i: number) => { const r = await saveRef(m, pageId); setAdded((x) => [...x, i]); toast(r.merged ? '登録済みの文献です' : '登録しました', { label: '開く', run: () => { go(`ref/${r.id}`); onClose() } }) }
-  const fromFiles = (fs: File[]) => fs.length && act('ファイルを読み込んでいます', async () => {
-    let last = ''
-    for (const f of fs) {
-      if (/\.bib$/i.test(f.name)) { for (const m of parseBibtex(await f.text())) last = (await saveRef(m, pageId)).id; continue }
-      const x = await storeFile(f)
-      if (x.warning) toast(x.warning, undefined, 6000)
-      const doi = isPdf(f.type, f.name) ? findDoi(x.first) || (findArxiv(x.first) ? `arXiv:${findArxiv(x.first)}` : '') : ''
-      const m = (doi ? await lookup(doi).catch(() => null) : null) ?? (isPdf(f.type, f.name) && x.title ? await findByTitle(x.title).catch(() => null) : null)
-      last = (await saveRef({ type: isPdf(f.type, f.name) && (m?.title || x.author) ? 'article' : 'file', title: x.title || f.name.replace(/\.[^.]+$/, ''), authors: x.author.split(/\s*[;；、]\s*|\s+and\s+/).filter(Boolean), ...Object.fromEntries(Object.entries(m ?? {}).filter(([, v]) => v && (!Array.isArray(v) || v.length))), fileIds: [x.id] }, pageId)).id
-    }
-    return fs.length === 1 ? last : null
-  })
+  const fromFiles = (fs: File[]) => fs.length && act('ファイルを読み込んでいます', async () => { const last = await addFiles(fs, pageId); return fs.length === 1 ? last : null })
   return <Sheet title="文献・資料を追加" onClose={onClose}>
     <form className="col" onSubmit={(e) => { e.preventDefault(); void fromText() }}><Field label="題名・著者・キーワードで探す（DOI・リンク・ISBN・BibTeXも可）"><textarea className="in" rows={2} style={{ minHeight: 64 }} placeholder="ナッジ 自己決定　／　10.1038/nature14539" value={text} onChange={(e) => { setText(e.target.value); setFound(null) }} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (s && !busy) void fromText() } }} /></Field>
       <button className="btn pri" disabled={!!busy || !s}>{id ? <Link2 size={18} /> : <SearchI size={18} />}{busy || (id ? '登録する' : '探す')}</button></form>

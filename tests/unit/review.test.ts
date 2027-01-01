@@ -1,12 +1,13 @@
 import 'fake-indexeddb/auto'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { db, type Ref } from '../../src/db/schema'
+import { quietly } from '../../src/db/stamp'
 import { cellKey, citations, compare, fillCells, locate, newReview, sourceOf, termTable, toCsv, writeReview } from '../../src/ai/review'
 import { restore, trashPage, trashReview } from '../../src/db/trash'
 import { seedFlow } from '../fixtures/flow-data'
 const ask = vi.hoisted(() => vi.fn()); vi.mock('../../src/ai/llm', async (o) => ({ ...(await o<object>()), askJson: ask }))
 const IDS = ['pA', 'pB', 'pC'], make = async () => { const { page } = await seedFlow(), r = newReview({ pageId: page, title: '比較', refIds: IDS }); await db.reviews.add(r); return { id: r.id, page } }, refs = async () => (await db.refs.bulkGet(IDS)) as Ref[]
-beforeEach(async () => { ask.mockReset(); await Promise.all(db.tables.map((t) => t.clear())) })
+beforeEach(async () => { ask.mockReset(); await quietly(() => Promise.all(db.tables.map((t) => t.clear()))) })
 const useAI = () => db.settings.bulkPut([{ key: 'llm', value: 'gemini' }, { key: 'geminiKey', value: 'k' }])
 
 it('引用が原文にあるかを照合し、ページを返す。改行・全角半角・ページまたぎは許し、作り話は通さない', () => {

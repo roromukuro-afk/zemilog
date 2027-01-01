@@ -6,10 +6,11 @@ import { evolve } from '../../src/ai/evolve'
 import { pack, saveReply } from '../../src/ai/pack'
 import { exportBackup } from '../../src/db/backup'
 import { db } from '../../src/db/schema'
+import { quietly } from '../../src/db/stamp'
 import { seedFlow } from '../fixtures/flow-data'
 vi.stubGlobal('location', { hash: '#/p/x?tab=flow' })
 const S = obj({ items: arr(obj({ type: oneOf('a', 'b'), n: int(), text: str() })) }), good = '{"items":[{"type":"a","n":1,"text":"本文"}]}', want = { items: [{ type: 'a', n: 1, text: '本文' }] }
-beforeEach(async () => { handoff.get()?.cancel(); await new Promise((r) => setTimeout(r, 5)); await Promise.all(db.tables.map((t) => t.clear())) })
+beforeEach(async () => { handoff.get()?.cancel(); await new Promise((r) => setTimeout(r, 5)); await quietly(() => Promise.all(db.tables.map((t) => t.clear()))) })
 const shown = async () => { for (let i = 0; i < 200 && !handoff.get(); i++) await new Promise((r) => setTimeout(r, 5)); return handoff.get()! }
 
 it('返事の書き方が違っても、答えを読み取る', () => {
