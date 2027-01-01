@@ -25,7 +25,7 @@ export async function proofread(rec: Recording, o: { signal?: AbortSignal; onPro
   const { utts, theme, about } = await context(rec)
   const terms = await glossary(rec.pageId)
   const rules = (await db.rules.toArray()).filter((r) => r.enabled).slice(-80)
-  const limit = (await getSettings()).llm === 'chat' ? 60_000 : 7000 // 手渡しのときは、やり取りの回数を減らす
+  const limit = (await getSettings()).llm === 'chat' ? 60_000 : 20_000 // 無料枠は1日の回数で数えられるので、まとめて送る
   const blocks: Utterance[][] = [[]]
   let size = 0
   for (const u of utts) {

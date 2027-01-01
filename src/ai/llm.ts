@@ -67,13 +67,14 @@ async function askClaude<T>(s: Settings, q: Ask): Promise<T> {
   }
 }
 let told = 0
-const tell = (m: string) => { if (Date.now() - told < 5 * 60_000) return; told = Date.now(); void import('../ui/kit').then((k) => k.toast(`標準のモデルが混み合っているため、${m} で処理しました`)) }
+const tell = (m: string, daily: boolean) => { if (Date.now() - told < 5 * 60_000) return; told = Date.now(); void import('../ui/kit').then((k) => k.toast(daily ? `標準のモデルが今日の無料枠を使い切ったため、${m} で処理しました` : `標準のモデルが混み合っているため、${m} で処理しました`)) }
 async function askGemini<T>(s: Settings, q: Ask): Promise<T> {
   const r = await generateText(s.geminiKey, s.geminiModel, {
     systemInstruction: { parts: [{ text: q.system }] },
     contents: [{ role: 'user', parts: [...(q.images ?? []).map((i) => ({ inlineData: { mimeType: i.mime, data: i.data } })), { text: q.prompt }] }],
     generationConfig: { responseFormat: { text: { mimeType: 'APPLICATION_JSON', schema: q.schema } } },
-  }, { signal: q.signal, hedge: q.effort === 'low' ? 10_000 : 25_000, onSwitch: tell })
+  }, { signal: q.signal, hedge: q.effort === 'low' ? 15_000 : 40_000, // 無料枠は回数で数えられるため、急いで重ねて頼みすぎない
+    onSwitch: tell })
   if (r.promptFeedback?.blockReason) throw new Error('AIがこの内容の処理を断りました。')
   const fin = r.candidates?.[0]?.finishReason
   if (fin === 'MAX_TOKENS') throw new Error('出力が長くなりすぎました。範囲を狭めてお試しください。')
