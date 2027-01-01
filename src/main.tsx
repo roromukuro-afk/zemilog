@@ -4,6 +4,7 @@ import { kick } from './ai/transcribe'
 import { db } from './db/schema'
 import { KEEP_TOMB } from './db/stamp'
 import { purgeExpired } from './db/trash'
+import { tendSpaces } from './db/workspace'
 import { importAudio, recorder, recoverInterrupted } from './rec/recorder'
 import { isDesk } from './lib/device'
 import { errText, go, toast } from './ui/kit'
@@ -15,6 +16,7 @@ createRoot(document.getElementById('root')!).render(<App />)
 if (isDesk) addEventListener('mouseover', (e) => { const b = (e.target as Element).closest?.('button[aria-label],a[aria-label]'); if (b && !b.hasAttribute('title') && !b.textContent?.trim()) b.setAttribute('title', b.getAttribute('aria-label')!) }, { passive: true })
 
 async function boot() {
+  await tendSpaces().catch((e) => console.warn(e))
   const n = await recoverInterrupted()
   if (n) toast(`前回途中で終わった録音${n}件を復旧しました`, undefined, 6000)
   await takeShared()

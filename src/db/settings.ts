@@ -1,5 +1,6 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from './schema'
+import { shared } from './spaces'
 
 export interface Settings {
   engine: 'local' | 'gemini'
@@ -35,8 +36,18 @@ export const SECRET_KEYS = ['geminiKey', 'claudeKey']
 /** 端末ごとの値。別の端末へは持ち込まない */
 export const DEVICE_KEYS = ['recMode', 'bgTest', 'notifyStop']
 
+/** ワークスペースごとに変えられる設定。ほかはすべて共通 */
+export const OWN_KEYS: (keyof Settings)[] = ['engine', 'llm', 'autoTranscribe', 'learnVoices']
+export const isShared = (key: string) => key in DEFAULTS && !OWN_KEYS.includes(key as keyof Settings)
+
 const merge = (rows: { key: string; value: unknown }[]): Settings =>
   ({ ...DEFAULTS, ...Object.fromEntries(rows.filter((r) => r.key in DEFAULTS).map((r) => [r.key, r.value])) }) as Settings
-export const getSettings = async () => merge(await db.settings.toArray())
-export const setSetting = <K extends keyof Settings>(key: K, value: Settings[K]) => db.settings.put({ key, value })
+/** 共通の設定は共通の置き場所を優先する（以前の版では、すべて同じ所に置いていた） */
+export const getSettings = async () => { const [own, all] = await Promise.all([db.settings.toArray(), shared.settings.toArray()]); return merge([...own, ...all.filter((r) => isShared(r.key))]) }
+export const setSetting = <K extends keyof Settings>(key: K, value: Settings[K]) => (isShared(key) ? shared.settings.put({ key, value }) : db.settings.put({ key, value }))
+/** 以前の版で保存した共通の設定を、共通の置き場所へ写す */
+export async function shareSettings() {
+  const have = new Set((await shared.settings.toCollection().primaryKeys()) as string[]), rows = (await db.settings.toArray()).filter((r) => isShared(r.key) && !have.has(r.key))
+  if (rows.length) await shared.settings.bulkPut(rows)
+}
 export const useSettings = () => useLiveQuery(getSettings, [], DEFAULTS)

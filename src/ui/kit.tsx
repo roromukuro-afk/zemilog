@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 
 // ---------- 画面遷移 ----------
@@ -55,15 +56,18 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
     </div>
   )
 }
-type Ask = { title: string; body?: string; ok: string; danger?: boolean; input?: { value: string; label: string; multiline?: boolean }; done: (v: string | null) => void }
+type Ask = { title: string; body?: string; ok: string; danger?: boolean; options?: { id: string; label: string; sub?: string }[]; input?: { value: string; label: string; multiline?: boolean }; done: (v: string | null) => void }
 let ask: Ask | null = null
 const al = new Set<() => void>()
 const setAsk = (a: Ask | null) => { ask = a; al.forEach((f) => f()) }
 export const confirmDlg = (title: string, body: string, ok: string, danger = true) => new Promise<boolean>((r) => setAsk({ title, body, ok, danger, done: (v) => r(v !== null) }))
+/** いくつかの行き先から選んでもらう。やめたときは null */
+export const chooseDlg = (title: string, body: string, options: { id: string; label: string; sub?: string }[]) => new Promise<string | null>((r) => setAsk({ title, body, ok: '', options, done: r }))
 export const promptDlg = (title: string, label: string, value = '', ok = '保存', multiline = false) => new Promise<string | null>((r) => setAsk({ title, ok, input: { value, label, multiline }, done: r }))
 export function AskHost() {
   const a = useSyncExternalStore((f) => { al.add(f); return () => { al.delete(f) } }, () => ask)
-  return a ? <AskView key={a.title + a.input?.value} a={a} /> : null
+  // あとから開いたものほど手前に出るよう、そのつど画面の最後に置く
+  return a ? createPortal(<AskView key={a.title + a.input?.value} a={a} />, document.body) : null
 }
 function AskView({ a }: { a: Ask }) {
   const [v, set] = useState(a.input?.value ?? '')
@@ -71,10 +75,10 @@ function AskView({ a }: { a: Ask }) {
   return (
     <Sheet title={a.title} onClose={() => end(null)}>
       {a.body && <p>{a.body}</p>}
-      <form className="col" onSubmit={(e) => { e.preventDefault(); if (!a.input || v.trim()) end(a.input ? v.trim() : '') }}>
+      {a.options ? <><div>{a.options.map((o) => <button key={o.id} className="act" onClick={() => end(o.id)}><span className="grow"><b>{o.label}</b>{o.sub && <><br /><span className="tiny">{o.sub}</span></>}</span></button>)}</div><button className="btn" onClick={() => end(null)}>やめる</button></> : <form className="col" onSubmit={(e) => { e.preventDefault(); if (!a.input || v.trim()) end(a.input ? v.trim() : '') }}>
         {a.input && <label className="f"><span>{a.input.label}</span>{a.input.multiline ? <textarea className="in" autoFocus rows={5} value={v} onChange={(e) => set(e.target.value)} /> : <input className="in" autoFocus value={v} onChange={(e) => set(e.target.value)} />}</label>}
         <div className="row"><button type="button" className="btn grow" onClick={() => end(null)}>やめる</button><button className={`btn grow ${a.danger ? 'red' : 'pri'}`} disabled={!!a.input && !v.trim()}>{a.ok}</button></div>
-      </form>
+      </form>}
     </Sheet>
   )
 }
@@ -87,12 +91,16 @@ export function Tabs<T extends string>({ tabs, cur, set }: { tabs: { id: T; labe
 }
 export const Act = ({ icon, children, onClick, danger, disabled }: { icon: ReactNode; children: ReactNode; onClick: () => void; danger?: boolean; disabled?: boolean }) => <button className={`act${danger ? ' dan' : ''}`} onClick={onClick} disabled={disabled}>{icon}<span className="grow">{children}</span></button>
 
-/** 入力のたびではなく、手が止まったときと離れるときに保存する */
-export function useDraft(value: string, save: (v: string) => void, ms = 700) {
+const drafts = new Set<() => Promise<unknown>>(), saving = new Set<Promise<unknown>>()
+/** 書きかけをすべて保存し、書き込みが終わるまで待つ。画面を開き直す前に呼ぶ */
+export async function settle() { await Promise.allSettled([...drafts].map((f) => f())); await Promise.allSettled([...saving]) }
+/** 入力のたびではなく、手が止まったときと離れるときに保存する。flush は保存が終わると解決する */
+export function useDraft(value: string, save: (v: string) => PromiseLike<unknown>, ms = 700) {
   const [v, set] = useState(value)
   const st = useRef({ v: value, saved: value, save, timer: 0 as unknown as ReturnType<typeof setTimeout> })
   st.current.save = save
-  const flush = useCallback(() => { const s = st.current; clearTimeout(s.timer); if (s.v !== s.saved) { s.saved = s.v; s.save(s.v) } }, [])
+  const flush = useCallback(async () => { const s = st.current; clearTimeout(s.timer); if (s.v === s.saved) return; s.saved = s.v; const p = Promise.resolve(s.save(s.v)); saving.add(p); try { await p } finally { saving.delete(p) } }, [])
+  useEffect(() => { drafts.add(flush); return () => { drafts.delete(flush) } }, [flush])
   useEffect(() => { const s = st.current; if (s.v === s.saved && value !== s.v) { s.v = s.saved = value; set(value) } }, [value])
   useEffect(() => { const h = () => { if (document.visibilityState === 'hidden') flush() }; document.addEventListener('visibilitychange', h); return () => { document.removeEventListener('visibilitychange', h); flush() } }, [flush])
   return { v, set: (x: string) => { const s = st.current; s.v = x; set(x); clearTimeout(s.timer); s.timer = setTimeout(flush, ms) }, flush }

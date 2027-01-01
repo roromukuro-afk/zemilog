@@ -11,7 +11,7 @@ import { shareOrSave } from '../lib/files'
 import { fmtDate } from '../lib/text'
 import { WIDE } from '../lib/device'
 import { Heat } from './Flow'
-import { useWide } from './Side'
+import { useWide } from './wide'
 import { Act, back, Busy, errText, Field, go, promptDlg, Sheet, Switch, toast, undoToast, useTask } from './kit'
 
 export const ReviewItem = ({ r }: { r: Review }) => { const n = Object.keys(r.cells).filter((k) => r.refIds.some((i) => k.startsWith(i + ':'))).length, all = r.refIds.length * r.cols.length; return <a className="item" href={`#/review/${r.id}`}><Table2 size={20} color="var(--sub)" /><span className="grow"><span className="n">{r.title}</span><br /><span className="tiny num">文献{r.refIds.length}件　{n}/{all}欄　{fmtDate(r.updatedAt)}</span></span></a> }

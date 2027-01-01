@@ -11,6 +11,7 @@ import { fmtSize, fmtTime } from '../lib/text'
 import { storeFile } from '../lib/files'
 import { BgTest, type Verdict } from '../rec/bgtest'
 import { isDesk, isIOS, isStandalone } from '../lib/device'
+import { SpaceButton, useSpaces } from './Spaces'
 import { importAudio, recorder } from '../rec/recorder'
 import { confirmDlg, errText, Field, go, mc, promptDlg, Sheet, Switch, toast, useBlobUrl } from './kit'
 import { PagePicker } from './PageView'
@@ -25,7 +26,7 @@ export function RecordScreen({ query }: { query: URLSearchParams }) {
 }
 
 function Setup({ query }: { query: URLSearchParams }) {
-  const st = useSettings(), snap = useRec()
+  const st = useSettings(), snap = useRec(), spaces = useSpaces()
   const pages = useLiveQuery(() => db.pages.toArray(), [], []), members = useLiveQuery(() => db.members.orderBy('name').toArray(), [], [])
   const [pageId, setPage] = useState<string | null>(query.get('page')), [title, setTitle] = useState(''), [who, setWho] = useState<string[]>([]), [count, setCount] = useState(0)
   const [pick, setPick] = useState(false), [busy, setBusy] = useState(''), [free, setFree] = useState<number | null>(null)
@@ -55,6 +56,7 @@ function Setup({ query }: { query: URLSearchParams }) {
       <header className="top"><button className="ib" onClick={() => (page ? go(`p/${page.id}`, true) : go('', true))} aria-label="閉じる"><X size={23} /></button><h1 className="t">{importing ? '音声を取り込む' : '録音の準備'}</h1></header>
       <main className="pad col" style={{ gap: 20 }}>
         {snap.error && <p className="note warn">{snap.error}</p>}
+        {spaces.length > 1 && <div className="row"><span className="sub">保存先</span><SpaceButton compact /></div>}
         <Field label="研究テーマ"><button type="button" className="in row" onClick={() => setPick(true)}>{page && <i style={{ width: 5, height: 20, background: mc(page.color), borderRadius: 2 }} />}<span className="grow" style={{ textAlign: 'left' }}>{page ? [...ancestors(pages, page.id)].map((p) => p.title).join(' / ') : '未分類'}</span><ChevronDown size={18} /></button></Field>
         <Field label="題名"><input className="in" value={title} placeholder={auto} onChange={(e) => setTitle(e.target.value)} /></Field>
         <div className="f"><span>参加者（選ぶと話者分離の精度が上がり、声を覚えた人には名前が付きます）</span><div className="chips">{members.map((m) => <button key={m.id} className="chip" aria-pressed={who.includes(m.id)} onClick={() => setWho((w) => (w.includes(m.id) ? w.filter((x) => x !== m.id) : [...w, m.id]))}>{m.name}</button>)}<button className="chip" onClick={addMember}><Plus size={16} />追加</button></div></div>

@@ -20,7 +20,7 @@ import { AddNodeSheet, addNode, NodeTree } from './Nodes'
 import { PagePicker } from './PageView'
 import { LABELS, MarkRow } from './RecordScreen'
 import { SubtitleSheet } from './Subtitles'
-import { useWide } from './Side'
+import { useWide } from './wide'
 import { TWO } from '../lib/device'
 import { Act, Busy, confirmDlg, errText, Field, go, mc, promptDlg, Sheet, Tabs, toast, undoToast, useTask } from './kit'
 

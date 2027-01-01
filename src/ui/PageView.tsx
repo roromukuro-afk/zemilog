@@ -1,5 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import { ArrowDown, ArrowUp, ChevronLeft, FileText, FolderInput, MessageCircle, MoreHorizontal, Pencil, Plus, Table2, Trash2, Upload } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronLeft, FileText, FolderInput, Layers, MessageCircle, MoreHorizontal, Pencil, Plus, Table2, Trash2, Upload } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { db, type Page } from '../db/schema'
 import { ancestors, childrenOf, movePage, reorderPage, subtree, touchPage } from '../db/ops'
@@ -15,12 +15,13 @@ import { Md } from './Md'
 import { MakeDoc } from './DocView'
 import { NodeTree } from './Nodes'
 import { NewReview, ReviewItem } from './Review'
+import { MoveTheme } from './Spaces'
 
 type Tab = 'top' | 'recs' | 'marks' | 'refs' | 'nodes' | 'flow' | 'docs'
 export function PageView({ id, query }: { id: string; query: URLSearchParams }) {
   const [tab, setTab] = useState<Tab>((query.get('tab') as Tab) || 'top')
   const [deep, setDeep] = useState(true)
-  const [menu, setMenu] = useState(false), [move, setMove] = useState(false), [adding, setAdding] = useState(false), [making, setMaking] = useState(false), [cmp, setCmp] = useState(false), [talk, setTalk] = useState(false)
+  const [menu, setMenu] = useState(false), [move, setMove] = useState(false), [adding, setAdding] = useState(false), [making, setMaking] = useState(false), [cmp, setCmp] = useState(false), [talk, setTalk] = useState(false), [away, setAway] = useState(false)
   useEffect(() => { setTab((query.get('tab') as Tab) || 'top') }, [id])
   const d = useLiveQuery(async () => {
     const pages = await db.pages.toArray()
@@ -70,11 +71,13 @@ export function PageView({ id, query }: { id: string; query: URLSearchParams }) 
         <Act icon={<Plus size={20} />} onClick={() => { setMenu(false); void createPage(id) }}>子ページを作る</Act>
         <Act icon={<MessageCircle size={20} />} onClick={() => { setMenu(false); setTalk(true) }}>Claudeに渡して相談する</Act>
         <Act icon={<FolderInput size={20} />} onClick={() => { setMenu(false); setMove(true) }}>別のテーマの下へ移す</Act>
+        <Act icon={<Layers size={20} />} onClick={() => { setMenu(false); setAway(true) }}>別のワークスペースへ移す</Act>
         <Act icon={<ArrowUp size={20} />} onClick={() => reorderPage(id, -1)}>並び順を上へ</Act><Act icon={<ArrowDown size={20} />} onClick={() => reorderPage(id, 1)}>並び順を下へ</Act>
         <Act icon={<Trash2 size={20} />} danger onClick={remove}>削除</Act>
       </div><div className="f"><span>状態</span><div className="chips">{([['active', '進行中'], ['paused', '休止'], ['done', '完了']] as const).map(([k, l]) => <button key={k} className="chip" aria-pressed={page.status === k} onClick={() => touchPage(id, { status: k })}>{l}</button>)}</div></div>
         <div className="f"><span>色</span><div className="chips">{Array.from({ length: 8 }, (_, i) => <button key={i} aria-label={`色${i + 1}`} aria-pressed={page.color === i} onClick={() => touchPage(id, { color: i })} style={{ width: 40, height: 40, borderRadius: 20, background: mc(i), outline: page.color === i ? '3px solid var(--ink)' : 'none', outlineOffset: 2 }} />)}</div></div></Sheet>}
       {move && <PagePicker title="移動先を選ぶ" pages={pages.filter((p) => !subtree(pages, id).includes(p.id))} none="いちばん上の階層" onClose={() => setMove(false)} onPick={async (p) => { try { await movePage(id, p); setMove(false); toast('移動しました') } catch (e) { toast(errText(e)) } }} />}
+      {away && <MoveTheme pageId={id} title={page.title} onClose={() => setAway(false)} />}
       {talk && <ClaudeSheet scope={{ pageId: id }} name={page.title} onClose={() => setTalk(false)} />}
       {cmp && <NewReview pageId={id} refs={d.refs} name={page.title} onClose={() => setCmp(false)} />}
       {adding && <AddRef pageId={id} onClose={() => setAdding(false)} />}
@@ -84,11 +87,11 @@ export function PageView({ id, query }: { id: string; query: URLSearchParams }) 
 }
 function Overview({ page, pages, recs }: { page: Page; pages: Page[]; recs: Parameters<typeof Tree>[0]['recs'] }) {
   const [edit, setEdit] = useState(false)
-  const d = useDraft(page.body, (body) => { void touchPage(page.id, { body }) })
+  const d = useDraft(page.body, (body) => touchPage(page.id, { body }))
   const kids = childrenOf(pages, page.id)
   return (
     <div className="col" style={{ gap: 28 }}>
-      <section>{edit || !page.body && !d.v ? <><textarea className="in" rows={edit ? 12 : 4} aria-label="テーマの説明" placeholder="問い、背景、これまでに分かったことなど（Markdownで書けます）" value={d.v} onFocus={() => setEdit(true)} onChange={(e) => d.set(e.target.value)} />{edit && <button className="btn sm" style={{ marginTop: 8 }} onClick={() => { d.flush(); setEdit(false) }}>書き終える</button>}</> : <><Md text={d.v} /><button className="btn sm" style={{ marginTop: 12 }} onClick={() => setEdit(true)}><Pencil size={15} />編集</button></>}</section>
+      <section>{edit || !page.body && !d.v ? <><textarea className="in" rows={edit ? 12 : 4} aria-label="テーマの説明" placeholder="問い、背景、これまでに分かったことなど（Markdownで書けます）" value={d.v} onFocus={() => setEdit(true)} onChange={(e) => d.set(e.target.value)} />{edit && <button className="btn sm" style={{ marginTop: 8 }} onClick={async () => { await d.flush(); setEdit(false) }}>書き終える</button>}</> : <><Md text={d.v} /><button className="btn sm" style={{ marginTop: 12 }} onClick={() => setEdit(true)}><Pencil size={15} />編集</button></>}</section>
       <section><div className="row" style={{ minHeight: 46 }}><h2 className="grow">子ページ</h2><button className="btn sm" onClick={() => createPage(page.id)}><Plus size={17} />子ページ</button></div>{kids.length ? <Tree pages={pages} recs={recs} parent={page.id} /> : <p className="sub">先行研究、調査計画、発表準備などに分けて整理できます。</p>}</section>
     </div>
   )

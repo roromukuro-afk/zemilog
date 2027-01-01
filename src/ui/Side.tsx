@@ -1,33 +1,31 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { BookOpen, FolderTree, Keyboard, Mic, Plus, Search as SearchI, Settings as Gear, Waypoints } from 'lucide-react'
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { db, uid } from '../db/schema'
 import { isMac } from '../lib/device'
 import { fmtTime } from '../lib/text'
 import { player } from '../rec/player'
 import { createPage, Tree } from './Home'
 import { go, Sheet, toast } from './kit'
+import { SpaceButton } from './Spaces'
 
-export function useWide(px: number) {
-  const q = `(min-width: ${px}px)`
-  return useSyncExternalStore((f) => { const m = matchMedia(q); m.addEventListener('change', f); return () => m.removeEventListener('change', f) }, () => matchMedia(q).matches)
-}
 const LINKS = [['', 'テーマ', FolderTree, ['', 'p', 'r', 'd', 'unfiled', 'marks']], ['refs', '文献', BookOpen, ['refs', 'ref', 'file', 'review']], ['graph', 'つながり', Waypoints, ['graph']], ['search', '検索', SearchI, ['search']], ['settings', '設定', Gear, ['settings']]] as const
 /** 広い画面で左に出し続けるメニュー。どの画面からでもテーマへ移れる */
 export function Side({ at, id, live }: { at: string; id: string; live: boolean }) {
   const d = useLiveQuery(async () => ({ pages: await db.pages.toArray(), recs: await db.recordings.toArray() })), [help, setHelp] = useState(false)
   useEffect(() => { const h = () => setHelp(true); addEventListener('zemi-help', h); return () => removeEventListener('zemi-help', h) }, [])
-  return <aside className="side"><a className="brand" href="#/">ゼミログ</a>
+  return <aside className="side"><SpaceButton />
     <a className="btn red" href={at === 'p' && !live ? `#/rec?page=${id}` : '#/rec'}><Mic size={19} />{live ? '録音画面へ' : '録音する'}</a>
     <nav aria-label="メニュー">{LINKS.map(([to, l, I, on]) => <a key={to} href={`#/${to}`} aria-current={(on as readonly string[]).includes(at) ? 'page' : undefined}><I size={20} />{l}</a>)}</nav>
     <div className="row stitle"><span className="grow">テーマ</span><button className="ib" aria-label="テーマを作る" onClick={() => createPage(null)}><Plus size={18} /></button></div>
     <div className="stree">{d && <Tree pages={d.pages} recs={d.recs} parent={null} current={at === 'p' ? id : at === 'r' ? d.recs.find((r) => r.id === id)?.pageId ?? undefined : undefined} />}</div>
     <button className="keys" onClick={() => setHelp(true)}><Keyboard size={18} />キーボード操作</button>
-    {help && <KeyHelp onClose={() => setHelp(false)} />}</aside>
+    {help && createPortal(<KeyHelp onClose={() => setHelp(false)} />, document.body)}</aside>
 }
 const ALT = isMac ? 'option' : 'Alt', CMD = isMac ? '⌘' : 'Ctrl'
 export const KEYS: [string, [string, string][]][] = [
-  ['どの画面でも', [['/', '検索する'], ['?', 'この一覧を開く'], ['Esc', '開いている画面を閉じる']]],
+  ['どの画面でも', [['/', '検索する'], ['W', 'ワークスペースを切り替える'], ['?', 'この一覧を開く'], ['Esc', '開いている画面を閉じる']]],
   ['録音を開いているとき', [['Space', '再生・一時停止'], ['← →', '5秒戻す・進める'], ['Shift + ← →', '前・次の発言へ'], ['< >', '再生を遅く・速く'], ['B', '今の位置にしおり']]],
   ['発言を直しているとき', [[`${ALT} + K`, '再生・一時停止'], [`${ALT} + J / L`, '3秒戻す・進める'], [`${CMD} + Enter`, '保存する'], ['Esc', '直さずにやめる']]],
   ['録音中', [['B', '「重要」のしおり'], ['M', 'メモを書く'], ['P', '一時停止・再開']]],
@@ -51,6 +49,7 @@ export function useKeys(at: string, id: string) {
       if (e.key === '?') { e.preventDefault(); return void dispatchEvent(new Event('zemi-help')) }
       const button = e.target instanceof HTMLElement && !!e.target.closest('button,a,summary,[role=button],[role=slider],[role=tab]')
       if (at === 'r' && !rec && e.key === ' ' && !button) { e.preventDefault(); return player.start(id, 0) } // 開いた直後で、音声の準備が終わっていないとき
+      if (e.key.toLowerCase() === 'w') return void dispatchEvent(new Event('zemi-spaces'))
       if (!rec) return
       if (e.key === ' ' && !button) { e.preventDefault(); return player.toggle() }
       if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !(e.target instanceof HTMLElement && e.target.closest('[role=slider],[role=tablist],.wide'))) {

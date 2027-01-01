@@ -2,6 +2,7 @@ import 'fake-indexeddb/auto'
 import fs from 'node:fs'
 import { beforeEach, expect, it } from 'vitest'
 import { db, uid, type Segment } from '../../src/db/schema'
+import { getSettings } from '../../src/db/settings'
 import { quietly } from '../../src/db/stamp'
 import { newRecording, addPage, movePage, subtree, childrenOf } from '../../src/db/ops'
 import { applyRulesToAll, assemble, linkSpeakers, matchMembers, retidy } from '../../src/ai/transcribe'
@@ -100,7 +101,7 @@ it('バックアップ: APIキーと声の特徴を含めず、別の端末で�
   expect(Buffer.from(await z.arrayBuffer()).includes('SECRET')).toBe(false)
   await quietly(() => Promise.all(db.tables.map((t) => t.clear())))
   expect(await importBackup(z)).toMatchObject({ recordings: 1, pages: 1 })
-  expect(await db.settings.get('geminiKey')).toBeUndefined(); expect((await db.settings.get('bitrate'))!.value).toBe(32000)
+  expect(await db.settings.get('geminiKey')).toBeUndefined(); expect((await getSettings()).bitrate).toBe(32000)
   expect((await db.members.get('m'))!.voice).toBeUndefined(); expect(await db.utterances.count()).toBeGreaterThan(10); expect((await db.parts.get('p'))!.size).toBe(3)
 })
 

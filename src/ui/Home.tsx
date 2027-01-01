@@ -4,7 +4,9 @@ import { useState } from 'react'
 import { db, type Page, type Recording } from '../db/schema'
 import { addPage, childrenOf, subtree } from '../db/ops'
 import { fmtDate, fmtDur } from '../lib/text'
-import { isDesk, isIOS, isStandalone } from '../lib/device'
+import { isDesk, isIOS, isStandalone, WIDE } from '../lib/device'
+import { SpaceButton, useSpaces } from './Spaces'
+import { useWide } from './wide'
 import { BackupCard } from './Backup'
 import { go, mc, promptDlg } from './kit'
 
@@ -44,6 +46,7 @@ export const RecItem = ({ r, sub }: { r: Recording; sub?: string }) => (
 export const asrLabel = (r: Recording) => r.status === 'recording' ? '録音中' : ({ none: '未文字起こし', queued: '文字起こし待ち', running: `文字起こし中 ${Math.round((r.asrProgress ?? 0) * 100)}%`, done: '', error: '文字起こし失敗' })[r.asr]
 
 export function Home() {
+  const wide = useWide(WIDE), spaces = useSpaces()
   const d = useLiveQuery(async () => {
     const marks = await db.marks.count()
     const [pages, recs, todos] = await Promise.all([db.pages.toArray(), db.recordings.toArray(), db.nodes.where('type').equals('todo').filter((n) => !n.done).toArray()])
@@ -54,11 +57,11 @@ export function Home() {
   const loose = d.recs.filter((r) => !r.pageId).length
   return (
     <div className="app">
-      <header className="top"><h1 className="t" style={{ fontSize: 22 }}>ゼミログ</h1><a className="ib" href="#/settings" aria-label="設定"><Gear size={22} /></a></header>
+      <header className="top"><h1 className="t" style={{ fontSize: 19, padding: 0 }}>{!wide && <SpaceButton compact />}</h1><a className="ib" href="#/settings" aria-label="設定"><Gear size={22} /></a></header>
       <main className="pad col home" style={{ gap: 30 }}>
         {isIOS && !isStandalone && <AddToHome />}
         <BackupCard />
-        {isDesk && !d.pages.length && !d.recs.length && <section className="note col"><b>スマホのデータをこのパソコンで使うには</b><ol className="steps"><li>スマホのゼミログで、設定 &gt; データ &gt;「書き出す」を押す</li><li>保存先に iCloud Drive などを選ぶ</li><li>できた zip ファイルを、この画面に落とす</li></ol></section>}
+        {isDesk && spaces.length === 1 && !d.pages.length && !d.recs.length && <section className="note col"><b>スマホのデータをこのパソコンで使うには</b><ol className="steps"><li>スマホのゼミログで、設定 &gt; データ &gt;「書き出す」を押す</li><li>保存先に Google ドライブや iCloud Drive など、パソコンからも開ける場所を選ぶ</li><li>できた zip ファイルを、この画面に落とす</li></ol></section>}
         <section className="first">
           <div className="row" style={{ minHeight: 48 }}><h2 className="grow">研究テーマ</h2>{!!d.pages.length && <button className="btn sm" onClick={() => createPage(null)}><Plus size={17} />テーマ</button>}</div>
           {d.pages.length ? <Tree pages={d.pages} recs={d.recs} parent={null} /> : (

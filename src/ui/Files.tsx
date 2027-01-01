@@ -11,7 +11,7 @@ import { clean, readFile, type Engine } from '../ai/ocr'
 import { shortCite } from '../lib/bib'
 import { docxHtml, isDocx, isImage, isPdf, openPdf, shareOrSave } from '../lib/files'
 import { isDesk, TWO } from '../lib/device'
-import { useWide } from './Side'
+import { useWide } from './wide'
 import { back, Busy, Sheet, toast, undoToast, useBlobUrl, useDraft, useTask } from './kit'
 
 export const INK = ['黄', '桃', '青', '緑']
@@ -28,7 +28,7 @@ function DocxView({ f }: { f: FileRec }) { const [h, setH] = useState<string | n
 
 /** 画像やスキャンPDFの文字を読み取り、検索と用語のつながりに使えるようにする */
 function ReadText({ f }: { f: FileRec }) {
-  const st = useSettings(), t = useTask(), ai = llmReady(st), d = useDraft(f.text, (text) => { void db.files.update(f.id, { text }) }), pdf = isPdf(f.mime, f.name)
+  const st = useSettings(), t = useTask(), ai = llmReady(st), d = useDraft(f.text, (text) => db.files.update(f.id, { text })), pdf = isPdf(f.mime, f.name)
   const run = (e: Engine) => t.run('読み取りを始めています', async (signal, say) => { const n = await readFile(f, e, say, signal); toast(n ? `${n}字を読み取りました。検索でも見つかります` : '文字は見つかりませんでした') })
   return <section className="col" style={{ margin: '18px 0' }}><h2>{pdf ? 'PDFの文字' : '画像の文字'}</h2><Busy t={t} />
     {!t.busy && <div className="row wrap"><button className="btn sm" onClick={() => run('local')}><ScanText size={17} />{f.text ? '読み取り直す' : '文字を読み取る'}</button>{ai && !(st.llm === 'chat' && pdf) && <button className="btn sm" onClick={() => run('ai')}><Sparkles size={16} />AIで読み取る</button>}</div>}
@@ -88,7 +88,7 @@ function PdfView({ f, source, page, open }: { f: FileRec; source?: Ref; page: nu
 }
 export const HighlightText = ({ h }: { h: Highlight }) => <span className="grow" style={{ overflowWrap: 'anywhere' }}><mark className={`hl i${h.color}`}>{h.text.length > 120 ? h.text.slice(0, 120) + '…' : h.text}</mark> <span className="tiny num">p.{h.page}</span>{h.note && <><br /><span className="sub">{h.note}</span></>}</span>
 function HighlightSheet({ h, quote, onClose }: { h: Highlight; quote: string; onClose: () => void }) {
-  const d = useDraft(h.note, (note) => { void db.highlights.update(h.id, { note }) })
+  const d = useDraft(h.note, (note) => db.highlights.update(h.id, { note }))
   return <Sheet title={`${h.page}ページの線`} onClose={() => { d.flush(); onClose() }}><p style={{ lineHeight: 1.8 }}><mark className={`hl i${h.color}`}>{h.text}</mark></p>
     <textarea className="in" rows={4} aria-label="この箇所のメモ" placeholder="この箇所のメモ" value={d.v} onChange={(e) => d.set(e.target.value)} />
     <div className="row">{INK.map((l, i) => <button key={l} className={`ink i${i}`} aria-label={`${l}にする`} aria-pressed={h.color === i} onClick={() => db.highlights.update(h.id, { color: i })} />)}</div>

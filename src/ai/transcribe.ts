@@ -37,14 +37,16 @@ export async function cancel(id: Id) {
 export async function kick() {
   if (kicked) return
   kicked = true
-  try {
+  // ほかのタブが処理しているあいだは順番を待つ（同じ録音を二重に起こさず、メモリも使いすぎない）
+  const turn = async (f: () => Promise<void>) => { if (navigator.locks) await navigator.locks.request('zemi-asr', f); else await f() }
+  try { await turn(async () => {
     await db.recordings.where('asr').equals('running').modify({ asr: 'queued' })
     for (;;) {
       const r = (await db.recordings.where('asr').equals('queued').sortBy('createdAt'))[0]
       if (!r) break
       await run(r)
     }
-  } finally { kicked = false; stopEngine(); releaseDecodeCache() }
+  }) } finally { kicked = false; stopEngine(); releaseDecodeCache() }
 }
 
 async function run(rec: Recording) {

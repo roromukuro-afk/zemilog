@@ -100,7 +100,7 @@ export function RefView({ id }: { id: string }) {
   const terms = useLiveQuery(async () => { const ms = await db.mentions.where('targetId').equals(id).toArray(); return (await db.concepts.bulkGet(ms.map((m) => m.conceptId))).filter((c) => !!c) }, [id], [])
   const lines = useLiveQuery(async () => (await db.highlights.where('fileId').anyOf(r?.fileIds ?? []).toArray()).sort((a, b) => a.page - b.page || a.rects[0][1] - b.rects[0][1]), [r?.fileIds.join()], [])
   const [edit, setEdit] = useState(false), [pick, setPick] = useState(false), add = useRef<HTMLInputElement>(null)
-  const note = useDraft(r?.note ?? '', (note) => { void db.refs.update(id, { note, updatedAt: Date.now() }).then(() => linkRef(id)) })
+  const note = useDraft(r?.note ?? '', (note) => db.refs.update(id, { note, updatedAt: Date.now() }).then(() => linkRef(id)))
   if (r === undefined) return <div className="app" />
   if (!r) return <div className="app"><p className="empty">この文献は削除されています。<a className="btn" href="#/refs">文献一覧へ</a></p></div>
   const remove = async () => { if (await confirmDlg(`「${r.title}」を削除しますか？`, '添付ファイルとメモも一緒にごみ箱へ移します。30日間は元に戻せます。', '削除')) { undoToast('文献', await trashRef(id)); go('refs', true) } }

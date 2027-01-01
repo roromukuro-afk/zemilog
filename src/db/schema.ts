@@ -1,4 +1,5 @@
 import Dexie, { type EntityTable, type Table } from 'dexie'
+import { dbName, spaceId } from './spaces'
 import { installStamps } from './stamp'
 
 export type Id = string
@@ -140,5 +141,6 @@ export class ZemiDB extends Dexie {
     installStamps(this)
   }
 }
-export const db = new ZemiDB()
+/** 今開いているワークスペースのデータ */
+export const db = new ZemiDB(dbName(spaceId))
 export const uid = () => crypto.randomUUID().replace(/-/g, '').slice(0, 20)
