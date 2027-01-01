@@ -12,6 +12,14 @@ export const str = (description?: string): Schema => ({ type: 'string', ...(desc
 export const int = (description?: string): Schema => ({ type: 'integer', ...(description ? { description } : {}) })
 export const oneOf = (...e: string[]): Schema => ({ type: 'string', enum: e })
 
+/** 同時に頼む数。Claudeアプリへの手渡しは、1件ずつ順に行う */
+export const lanes = async () => { const s = await getSettings(); return s.llm === 'gemini' || s.llm === 'claude' ? 3 : 1 }
+/** 最大 k 件ずつ並行して進める。1件でも失敗したら新しいものは始めず、動いている分を待ってから失敗を伝える */
+export async function inParallel<T>(list: T[], k: number, f: (x: T, i: number) => Promise<unknown>): Promise<void> {
+  let next = 0, bad: { e: unknown } | null = null
+  await Promise.all(Array.from({ length: Math.min(k, list.length) }, async () => { while (next < list.length && !bad) { const i = next++; try { await f(list[i], i) } catch (e) { bad ??= { e } } } }))
+  if (bad) throw (bad as { e: unknown }).e
+}
 export interface Ask { /** 何の依頼か（手渡しのときに表示する） */ about?: string; images?: { mime: 'image/jpeg' | 'image/png' | 'image/webp'; data: string }[]; system: string; prompt: string; schema: Schema; signal?: AbortSignal; effort?: 'low' | 'medium' | 'high'; onText?: (chars: number) => void }
 
 export async function askJson<T>(q: Ask): Promise<T> {

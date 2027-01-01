@@ -5,7 +5,7 @@ import { db, type Ref } from '../db/schema'
 import { ancestors, emptyRef } from '../db/ops'
 import { trashRef } from '../db/trash'
 import { linkRef } from '../ai/analyze'
-import { cite, citeKey, findArxiv, findDoi, lookup, parseBibtex, searchPapers, shortCite, toBibtex, type Meta } from '../lib/bib'
+import { cite, citeKey, findArxiv, findByTitle, findDoi, lookup, parseBibtex, searchPapers, shortCite, toBibtex, type Meta } from '../lib/bib'
 import { isImage, isPdf, shareOrSave, storeFile } from '../lib/files'
 import { fmtDate, fmtSize, fmtTime } from '../lib/text'
 import { Act, back, confirmDlg, errText, Field, go, Sheet, toast, undoToast, useDraft } from './kit'
@@ -74,8 +74,8 @@ export function AddRef({ pageId, onClose }: { pageId?: string; onClose: () => vo
       const x = await storeFile(f)
       if (x.warning) toast(x.warning, undefined, 6000)
       const doi = isPdf(f.type, f.name) ? findDoi(x.first) || (findArxiv(x.first) ? `arXiv:${findArxiv(x.first)}` : '') : ''
-      const m = doi ? await lookup(doi).catch(() => null) : null
-      last = (await saveRef({ type: isPdf(f.type, f.name) && (m?.title || x.author) ? 'article' : 'file', title: x.title || f.name.replace(/\.[^.]+$/, ''), authors: x.author ? [x.author] : [], ...Object.fromEntries(Object.entries(m ?? {}).filter(([, v]) => v && (!Array.isArray(v) || v.length))), fileIds: [x.id] }, pageId)).id
+      const m = (doi ? await lookup(doi).catch(() => null) : null) ?? (isPdf(f.type, f.name) && x.title ? await findByTitle(x.title).catch(() => null) : null)
+      last = (await saveRef({ type: isPdf(f.type, f.name) && (m?.title || x.author) ? 'article' : 'file', title: x.title || f.name.replace(/\.[^.]+$/, ''), authors: x.author.split(/\s*[;；、]\s*|\s+and\s+/).filter(Boolean), ...Object.fromEntries(Object.entries(m ?? {}).filter(([, v]) => v && (!Array.isArray(v) || v.length))), fileIds: [x.id] }, pageId)).id
     }
     return fs.length === 1 ? last : null
   })
@@ -125,13 +125,13 @@ export function RefView({ id }: { id: string }) {
 function EditRef({ r, onClose }: { r: Ref; onClose: () => void }) {
   const [v, setV] = useState({ ...r, authors: r.authors.join('\n'), tags: r.tags.join(', ') }), [busy, setBusy] = useState(false)
   const inp = (k: 'title' | 'year' | 'container' | 'volume' | 'issue' | 'pages' | 'publisher' | 'doi' | 'url' | 'tags' | 'citeKey', label: string) => <Field label={label}><input className="in" value={v[k]} onChange={(e) => setV({ ...v, [k]: e.target.value })} /></Field>
-  const fetchMeta = async () => { setBusy(true); try { const m = await lookup(v.doi || v.url); if (m?.title) { const f = Object.fromEntries(Object.entries(m).filter(([, x]) => x && (!Array.isArray(x) || x.length))); setV((o) => ({ ...o, ...f, authors: m.authors?.join('\n') || o.authors, tags: o.tags }) as typeof v) } else toast('書誌情報が見つかりませんでした') } finally { setBusy(false) } }
+  const fetchMeta = async () => { setBusy(true); try { const m = v.doi || v.url ? await lookup(v.doi || v.url) : await findByTitle(v.title); if (m?.title) { const f = Object.fromEntries(Object.entries(m).filter(([, x]) => x && (!Array.isArray(x) || x.length))); setV((o) => ({ ...o, ...f, authors: m.authors?.join('\n') || o.authors, tags: o.tags }) as typeof v) } else toast('書誌情報が見つかりませんでした') } finally { setBusy(false) } }
   const save = async () => { const list = (s: string) => s.split(/[\n]/).map((x) => x.trim()).filter(Boolean); const { fileIds: _f, pageIds: _p, note: _n, ...rest } = v; await db.refs.update(r.id, { ...rest, authors: list(v.authors), tags: v.tags.split(/[,、]/).map((x) => x.trim()).filter(Boolean), updatedAt: Date.now() }); void linkRef(r.id); onClose() }
   return <Sheet title="書誌情報" onClose={onClose}>
     <div className="chips">{(Object.keys(TYPES) as Ref['type'][]).map((t) => <button key={t} className="chip" aria-pressed={v.type === t} onClick={() => setV({ ...v, type: t })}>{TYPES[t]}</button>)}</div>
     {inp('title', '題名')}<Field label="著者（1行に1人。欧文は「姓, 名」）"><textarea className="in" rows={3} value={v.authors} onChange={(e) => setV({ ...v, authors: e.target.value })} /></Field>
     <div className="row"><div className="grow">{inp('year', '年')}</div><div className="grow">{inp('volume', '巻')}</div><div className="grow">{inp('issue', '号')}</div></div>{inp('container', '掲載誌・サイト名')}<div className="row"><div className="grow">{inp('pages', 'ページ')}</div><div className="grow">{inp('publisher', '出版社')}</div></div>
-    {inp('doi', 'DOI')}{inp('url', 'リンク')}<button className="btn sm" disabled={busy || !(v.doi || v.url)} onClick={fetchMeta}>{busy ? '調べています' : 'DOIから書誌情報を取り直す'}</button>{inp('tags', 'タグ（カンマ区切り）')}{inp('citeKey', '引用キー（BibTeX）')}
+    {inp('doi', 'DOI')}{inp('url', 'リンク')}<button className="btn sm" disabled={busy || !(v.doi || v.url || v.title.trim())} onClick={fetchMeta}>{busy ? '調べています' : v.doi || v.url ? 'DOI・リンクから書誌情報を取り直す' : '題名から書誌情報を探す'}</button>{inp('tags', 'タグ（カンマ区切り）')}{inp('citeKey', '引用キー（BibTeX）')}
     <Field label="要旨"><textarea className="in" rows={4} value={v.abstract} onChange={(e) => setV({ ...v, abstract: e.target.value })} /></Field><button className="btn pri" onClick={save}>保存</button>
   </Sheet>
 }

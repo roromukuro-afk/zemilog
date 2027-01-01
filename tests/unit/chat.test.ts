@@ -50,3 +50,8 @@ it('まるごと渡す文に、記録がそろう。返事は資料として残�
   const d = (await db.docs.get(await saveReply('できました。\n```markdown\n# 次回の問い\n\n1. 納得感をどう測るか決める\n```', { pageId: page })))!; expect(d).toMatchObject({ title: '次回の問い', body: '1. 納得感をどう測るか決める', pageId: page })
   await db.chats.put({ id: 'z', title: '', text: '途中の依頼', schema: {}, route: '', at: Date.now() }); expect(Buffer.from(await (await exportBackup({ audio: false, files: false, voices: false })).blobs[0].arrayBuffer()).includes('chats.json')).toBe(false)
 })
+it('キーで使うAIには3件ずつ並行して頼み、失敗したら残りは始めない', async () => {
+  const { inParallel, lanes } = await import('../../src/ai/llm'); expect(await lanes()).toBe(1); await db.settings.put({ key: 'llm', value: 'gemini' }); expect(await lanes()).toBe(3)
+  let now = 0, top = 0; const done: number[] = [], f = async (x: number) => { top = Math.max(top, ++now); await new Promise((r) => setTimeout(r, 5)); now--; if (x === 3) throw new Error('だめ'); done.push(x) }
+  await inParallel([1, 2, 4, 5, 6], 3, f); expect(top).toBe(3); expect(done.sort()).toEqual([1, 2, 4, 5, 6]); done.length = 0; await expect(inParallel([1, 2, 3, 4, 5, 6, 7, 8], 2, f)).rejects.toThrow('だめ'); expect(done).not.toContain(8); expect(now).toBe(0)
+})

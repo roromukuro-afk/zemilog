@@ -61,7 +61,8 @@ export async function generateText(key: string, model: string, body: object, o: 
         live.delete(m); if (done) return
         const code = e instanceof ApiError ? e.status : 0
         if (!(c.signal.aborted || code === 429 || code >= 500 || (code === 404 && m !== model))) return finish(() => ng(e))
-        avoid(m); last = e; void go()
+        if (code === 404) busy.set(m, Date.now() + 86400_000); else avoid(m) // 提供が終わったモデルは当面使わない
+        last = e; void go()
       }).finally(() => clearTimeout(t))
     }
     if (o.signal?.aborted) return cancel()

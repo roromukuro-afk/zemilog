@@ -64,6 +64,26 @@ export async function searchPapers(q: string): Promise<Meta[]> {
   const got = src.map((s) => (s.status === 'fulfilled' ? s.value : [])), order = ja ? got : [...got].reverse(), seen = new Set<string>(), key = (m: Meta) => (m.title ?? '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '').slice(0, 60)
   return order.flat().filter((m) => { const k = [m.doi?.toLowerCase(), key(m) + m.year].filter((x): x is string => !!x); if (k.some((x) => seen.has(x))) return false; k.forEach((x) => seen.add(x)); return true }).slice(0, 20)
 }
+const letters = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+/** 題名がほぼ一致するか。副題の有無の違いは許し、別の論文とは取り違えない */
+export function sameTitle(a: string, b: string): boolean {
+  const x = letters(a), y = letters(b)
+  if (Math.min(x.length, y.length) < 10) return x === y && x.length > 3
+  if (x === y) return true
+  const [s, l] = x.length < y.length ? [x, y] : [y, x]
+  if (l.startsWith(s) && s.length >= 20) return true
+  const g = (t: string) => { const m = new Map<string, number>(); for (let i = 0; i < t.length - 1; i++) m.set(t.slice(i, i + 2), (m.get(t.slice(i, i + 2)) ?? 0) + 1); return m }, A = g(x), B = g(y); let both = 0
+  A.forEach((n, k) => { both += Math.min(n, B.get(k) ?? 0) })
+  return (2 * both) / (x.length + y.length - 2) >= .92
+}
+/** DOIのないPDFなどを、題名で論文データベースと照合する。ほぼ同じ題名のものだけを返す */
+export async function findByTitle(title: string): Promise<Meta | null> {
+  const hit = (await searchPapers(title)).filter((m) => sameTitle(m.title ?? '', title))
+  const best = hit.sort((a, b) => Number(!!b.doi) - Number(!!a.doi) || (b.authors?.length ?? 0) - (a.authors?.length ?? 0))[0] ?? null
+  // DOI が分かれば引き直し、和文の著者名や要旨を補う
+  const full = best?.doi ? await lookup(best.doi).catch(() => null) : null
+  return full?.title && sameTitle(full.title, title) ? full : best
+}
 /** 入力（DOI・arXiv・ISBN・URL）から書誌情報を探す。見つからなければ null */
 export async function lookup(input: string): Promise<Meta | null> {
   const ax = findArxiv(input)
@@ -166,8 +186,10 @@ export function cite(r: Ref): string {
   const who = a.length > 20 ? `${a.slice(0, 19).join(', ')}, … ${a.at(-1)}` : a.length > 1 ? `${a.slice(0, -1).join(', ')}, & ${a.at(-1)}` : a[0] ?? ''
   return [`${who}${who && !who.endsWith('.') ? '.' : ''} (${r.year || 'n.d.'}). ${r.title}.`.trim(), r.container && `${r.container}${vol ? `, ${vol}` : ''}${pages ? `, ${pages}` : ''}.`, r.type === 'book' && r.publisher && `${r.publisher}.`, link].filter(Boolean).join(' ')
 }
+/** 著者が分からない文献は、題名を語の切れ目で縮めて呼ぶ */
+const shortTitle = (t: string) => { const s = t.trim(), n = hasJa(s) ? 16 : 30; if (s.length <= n) return s; const c = s.slice(0, n), i = hasJa(s) ? n : c.lastIndexOf(' '); return `${c.slice(0, i > 10 ? i : n).replace(/[\s:,、：]+$/, '')}…` }
 export const shortCite = (r: Ref) => {
   const f = r.authors.map((a) => a.split(/[,\s]/)[0])
   const ja = hasJa(r.title)
-  return `${f.length > 2 ? `${f[0]}${ja ? 'ほか' : ' et al.'}` : f.join(ja ? '・' : ' & ') || r.title.slice(0, 16)}${r.year ? ` ${r.year}` : ''}`
+  return `${f.length > 2 ? `${f[0]}${ja ? 'ほか' : ' et al.'}` : f.join(ja ? '・' : ' & ') || shortTitle(r.title)}${r.year ? ` ${r.year}` : ''}`
 }

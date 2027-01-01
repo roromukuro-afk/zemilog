@@ -5,7 +5,7 @@ import { getSettings } from '../db/settings'
 import { shortCite } from '../lib/bib'
 import { fmtDate, fmtTime } from '../lib/text'
 import { DATA_NOTE, NODE_TYPES, noNums, structure } from './analyze'
-import { arr, askJson, int, llmReady, obj, oneOf, str } from './llm'
+import { arr, askJson, inParallel, int, lanes, llmReady, obj, oneOf, str } from './llm'
 import { candidates, extractTerms } from './terms'
 
 export const STEPS: Record<StepKind, string> = { raise: '提起', deepen: '深まり', counter: '反論', revise: '修正', shift: '転換', settle: '決着', hold: '保留' }
@@ -30,7 +30,7 @@ export function alike(a: string, b: string, dull = new Set<string>()): number {
   const ta = new Set(candidates(a)), tb = new Set(candidates(b)), common = [...ta].filter((x) => tb.has(x) && !dull.has(x) && !TALKY.has(x))
   return Math.max(dice, common.some((x) => x.length >= 4) || common.length >= 2 ? .3 + (.5 * common.length) / Math.max(1, Math.min(ta.size, tb.size)) : 0)
 }
-const TURN = /考え(?:方)?(?:が|は)変わ|考えを(?:改め|変え)|(?:思い|考え)直|見直(?:す|し|そ)|撤回|訂正(?:し|さ)|(?:前|最初|はじめ|以前)(?:は|に|まで|回は)[^。]{2,40}(?:思って|考えて|つもり)[^。]{0,6}(?:た|まし)|思い込(?:み|んで)|言われてみ(?:れば|ると)|(?:やはり|やっぱり)[^。]{2,40}(?:方がいい|ほうがいい|べき|違)/
+const TURN = /前回(?:は|、)?[^。]{0,40}(?:言った|言って(?:い)?(?:た|まし))[^。]{0,8}(?:けど|けれど|が、)|前回(?:と|とは)(?:逆|違)|考え(?:方)?(?:が|は)変わ|考えを(?:改め|変え)|(?:思い|考え)直|見直(?:す|し|そ)|撤回|訂正(?:し|さ)|(?:前|最初|はじめ|以前)(?:は|に|まで|回は)[^。]{2,40}(?:思って|考えて|つもり)[^。]{0,6}(?:た|まし)|思い込(?:み|んで)|言われてみ(?:れば|ると)|(?:やはり|やっぱり)[^。]{2,40}(?:方がいい|ほうがいい|べき|違)/
 export const isTurn = (s: string) => TURN.test(s)
 const KIND: Partial<Record<DNode['type'], StepKind>> = { counter: 'counter', decision: 'settle', open: 'hold', claim: 'deepen', evidence: 'deepen', answer: 'deepen', question: 'deepen' }
 export function draftThreads(recs: Recording[], nodes: DNode[]): Thread[] {
@@ -72,7 +72,8 @@ export async function evolve(pageId: Id, o: { signal?: AbortSignal; say?: (s: st
   const all = await sessions(pageId), has = new Set((await db.utterances.where('recordingId').anyOf(all.map((r) => r.id)).toArray()).map((u) => u.recordingId)), recs = all.filter((r) => has.has(r.id)), ids = recs.map((r) => r.id)
   if (!recs.length) throw new Error('文字起こしの済んだ録音がまだありません')
   const count = async () => new Set((await db.nodes.where('recordingId').anyOf(ids).toArray()).map((n) => n.recordingId)), done = await count(), todo = recs.filter((r) => !done.has(r.id))
-  for (const [i, r] of todo.entries()) { o.signal?.throwIfAborted(); o.say?.(`「${r.title}」を論点に整理しています（${i + 1}/${todo.length}）`); await structure(r, { signal: o.signal }) }
+  let n = 0
+  await inParallel(todo, await lanes(), async (r) => { o.signal?.throwIfAborted(); o.say?.(todo.length > 1 ? `各回を論点に整理しています（${n}/${todo.length}回 済み）` : `「${r.title}」を論点に整理しています`); await structure(r, { signal: o.signal }); n++; o.say?.(`各回を論点に整理しています（${n}/${todo.length}回 済み）`) })
   o.say?.('回をまたいで、問いの歩みと考えの変化をたどっています')
   const [nodes, marks, refs, pages, old, fresh] = await Promise.all([db.nodes.where('recordingId').anyOf(ids).toArray(), db.marks.where('recordingId').anyOf(ids).sortBy('t'), db.refs.toArray(), db.pages.toArray(), db.evolutions.get(pageId), db.recordings.bulkGet(ids)])
   const ai = llmReady(await getSettings()), keep = { threads: old?.threads.filter((t) => t.by === 'me') ?? [], shifts: old?.shifts.filter((s) => s.by === 'me') ?? [] }

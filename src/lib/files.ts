@@ -23,18 +23,29 @@ export async function pdfText(blob: Blob, maxPages = 400): Promise<{ text: strin
   const doc = await openPdf(blob)
   try {
     const out: string[] = []
+    let big = ''
     for (let i = 1; i <= Math.min(doc.numPages, maxPages); i++) {
       const page = await doc.getPage(i)
       const c = await page.getTextContent()
       let s = ''
       for (const it of c.items) if ('str' in it) s += it.str + (it.hasEOL ? '\n' : '')
+      if (i === 1) big = headline(c.items as { str?: string; height?: number; hasEOL?: boolean }[])
       out.push(s.replace(/([\u3040-\u9fff])\n(?=[\u3040-\u9fff])/g, '$1').replace(/-\n(?=[a-z])/g, ''))
       page.cleanup()
     }
     const info = (await doc.getMetadata().catch(() => null))?.info as { Title?: string; Author?: string } | undefined
-    return { text: out.join(PAGE), first: out.slice(0, 2).join('\n'), title: info?.Title ?? '', author: info?.Author ?? '', pages: doc.numPages }
+    return { text: out.join(PAGE), first: out.slice(0, 2).join('\n'), title: goodTitle(info?.Title ?? '') ? info!.Title!.replace(/\s+/g, ' ').trim() : big, author: goodAuthor(info?.Author ?? ''), pages: doc.numPages }
   } finally { void doc.loadingTask.destroy() }
 }
+/** 1ページ目でいちばん大きな文字の並びを題名とみなす */
+export function headline(items: { str?: string; height?: number; hasEOL?: boolean }[]): string {
+  const by = new Map<number, string>()
+  for (const it of items) if (it.str !== undefined) { const h = Math.round((it.height ?? 0) * 2) / 2, last = [...by.keys()].at(-1); if (it.str.trim() && h) by.set(h, (by.get(h) ?? '') + it.str + (it.hasEOL ? ' ' : '')); else if (last !== undefined) by.set(last, by.get(last)! + (it.str || (it.hasEOL ? ' ' : ''))) }
+  const t = [...by].sort((a, b) => b[0] - a[0]).map(([, s]) => s.replace(/\s+/g, ' ').replace(/([\u3040-\u9fff]) (?=[\u3040-\u9fff])/g, '$1').trim()).find((s) => s.length >= 8 && /\p{L}{3}/u.test(s)) ?? ''
+  return t.length <= 250 ? t : ''
+}
+/** PDFの作成者欄には、利用者名やソフトの内部の値が入っていることがある */
+export const goodAuthor = (a: string) => { const t = a.replace(/\s+/g, ' ').trim(); return t.length < 2 || t.length > 300 || /0x[0-9a-f]{4}|^(?:array|hash|object|null|undefined|unknown|anonymous|user|owner|admin(?:istrator)?|root|author|microsoft.*|adobe.*|.*(?:\\|@).*|[\w.-]*\d{3,}[\w.-]*)$/i.test(t) ? '' : t }
 export async function docxHtml(blob: Blob): Promise<string> {
   const [{ default: mammoth }, { default: DOMPurify }] = await Promise.all([import('mammoth'), import('dompurify')])
   return DOMPurify.sanitize((await mammoth.convertToHtml({ arrayBuffer: await blob.arrayBuffer() })).value)
@@ -68,7 +79,7 @@ export async function storeFile(f: File | Blob, name = (f as File).name || 'フ�
   await db.files.add({ id, name, mime: blob.type || (isPdf('', name) ? 'application/pdf' : f.type), size: blob.size, text: text.slice(0, 1_500_000), createdAt: Date.now() })
   return { id, title: goodTitle(title) ? title : '', author, first, warning }
 }
-const goodTitle = (t: string) => t.trim().length > 5 && !/^(untitled|microsoft word|.*\.(docx?|pdf|tex|dvi|indd))/i.test(t.trim())
+export const goodTitle = (t: string) => t.trim().length > 5 && !/^(untitled|microsoft word|.*\.(docx?|pdf|tex|dvi|indd))/i.test(t.trim())
 
 export function saveAs(blob: Blob, name: string) {
   const a = document.createElement('a')

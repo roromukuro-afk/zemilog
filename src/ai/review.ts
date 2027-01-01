@@ -6,7 +6,7 @@ import { getSettings } from '../db/settings'
 import { cite, shortCite } from '../lib/bib'
 import { isPdf, PAGE, pdfText } from '../lib/files'
 import { DATA_NOTE } from './analyze'
-import { arr, askJson, int, llmReady, obj, oneOf, str } from './llm'
+import { arr, askJson, inParallel, int, lanes, llmReady, obj, oneOf, str } from './llm'
 import { extractTerms } from './terms'
 
 export const COLS: Col[] = [
@@ -94,13 +94,14 @@ export async function fillCells(id: Id, o: { signal?: AbortSignal; say?: (s: str
   const rv = (await db.reviews.get(id))!, pages = await db.pages.toArray(), path = ancestors(pages, rv.pageId), ai = llmReady(await getSettings()), out: FillResult = { filled: 0, empty: [], lost: 0, ai }
   const theme = path.map((p) => p.title).join(' > '), about = path.map((p) => p.body).filter(Boolean).join('\n').slice(0, 3000), issues = rv.pageId ? (await db.nodes.where('type').equals('issue').toArray()).filter((n) => n.pageId === rv.pageId).slice(-15).map((n) => `- ${n.text}`).join('\n') : ''
   const refs = (await db.refs.bulkGet(rv.refIds)).filter((r): r is Ref => !!r && (!o.refId || r.id === o.refId))
-  for (const [i, ref] of refs.entries()) {
+  let n = 0
+  await inParallel(refs, await lanes(), async (ref, i) => {
     o.signal?.throwIfAborted()
     const cols = rv.cols.filter((c) => !rv.cells[cellKey(ref.id, c.id)])
-    if (!cols.length) continue
-    o.say?.(`「${ref.title.slice(0, 24)}」を読んでいます（${i + 1}/${refs.length}）`)
+    if (!cols.length) { n++; return }
+    o.say?.(refs.length > 1 ? `文献を読んでいます（${n}/${refs.length}件 済み）` : `「${ref.title.slice(0, 24)}」を読んでいます`)
     const src = await sourceOf(ref)
-    if (src.size < 40 && !(ai && src.memo.length > 20)) { out.empty.push(ref); continue }
+    if (src.size < 40 && !(ai && src.memo.length > 20)) { out.empty.push(ref); n++; return }
     if (ai) {
       const r = await askJson<{ cells: { col: string; text: string; quote: string }[] }>({
         about: `「${ref.title.slice(0, 30)}」を読む（${i + 1}/${refs.length}）`, signal: o.signal, effort: 'medium',
@@ -130,7 +131,8 @@ ${src.memo ? `<reader_notes>\n${src.memo.slice(0, 8000)}\n</reader_notes>\n` : '
       const s = pickSentence(c.id, src.pages)
       if (s) { await setCell(id, cellKey(ref.id, c.id), { text: s.text, quote: s.text, by: 'cue', fileId: s.page.fileId, page: s.page.page }); out.filled++ }
     }
-  }
+    n++; o.say?.(`文献を読んでいます（${n}/${refs.length}件 済み）`)
+  })
   return out
 }
 
@@ -154,6 +156,7 @@ ${rows.join('\n\n')}
 </table>`,
     schema: obj({ findings: arr(obj({ kind: oneOf('agree', 'differ', 'trend', 'gap'), text: str(), papers: arr(int()) })) }),
   })
+  if (!r.findings.length) throw new Error('この比較表からは、共通点や食い違いなどは見つかりませんでした。文献や観点を足すと見つかることがあります。')
   const named = (s: string) => s.replace(/(?:文献|論文)?\s*\[(\d+)\]|(?:文献|論文)\s*(\d{1,2})(?!\d|年|件|本)/g, (m, a, b) => { const x = refs[Number(a ?? b) - 1]; return x ? shortCite(x) : m })
   const made: Finding[] = r.findings.flatMap((f) => { const ids = [...new Set(f.papers.map((n) => refs[n - 1]?.id).filter((x): x is Id => !!x))]; return f.text.trim() && ids.length >= (f.kind === 'agree' || f.kind === 'differ' ? 2 : 1) ? [{ id: uid(), kind: f.kind, text: named(f.text.trim()), refIds: ids, by: 'ai' as const }] : [] })
   if (!made.length) throw new Error('比べた結果を取り出せませんでした。もう一度お試しください。')

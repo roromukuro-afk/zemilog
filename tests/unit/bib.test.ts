@@ -45,3 +45,18 @@ it('日本の学会誌は、CiNii の日本語の著者名を優先し、だめ�
   on(true); expect(await lookup('10.4992/a.1')).toMatchObject({ title: '把握動作直前の精神性発汗', authors: ['山本 直宏'], container: '心理学研究', abstract: 'abs' })
   on(false); expect(await lookup('10.4992/a.1')).toMatchObject({ title: '把握動作直前の精神性発汗', authors: ['Yamamoto, Naohiro'] }); vi.unstubAllGlobals()
 })
+it('DOIのないPDF: 題名が同じ文献だけを採り、似ているだけの別の論文は採らない', async () => {
+  const { sameTitle, findByTitle } = await import('../../src/lib/bib'), t = 'Trace-based Just-in-Time Type Specialization for Dynamic Languages'
+  for (const [a, b] of [[t, 'Trace-based just-in-time type specialization for dynamic languages'], ['ナッジと自己決定援助', 'ナッジと自己決定援助 '], ['Overview of the Technology Acceptance Model', 'Overview of the Technology Acceptance Model: Origins, Developments and Future Directions'], ['Warning : You are about to be nudged', 'Warning: You Are About to Be Nudged']]) expect(sameTitle(a, b), a).toBe(true)
+  for (const [a, b] of [['技術受容モデルの拡張に関する研究', '技術受容モデルの検証に関する研究'], [t, 'Type Specialization for Dynamic Languages'], ['ナッジ', 'ナッジと自己決定'], ['Introduction', 'Introduction to Statistical Learning'], ['A survey of trust in automation I', 'A survey of trust in aviation I']]) expect(sameTitle(a, b), `${a} / ${b}`).toBe(false)
+  vi.stubGlobal('fetch', vi.fn(async (u: string) => new Response(JSON.stringify(u.includes('crossref') ? { message: { items: [{ title: ['Type systems for dynamic languages'], DOI: '10.1/no' }, { title: [t], DOI: '10.1145/1542476.1542528', author: [{ family: 'Gal', given: 'Andreas' }], issued: { 'date-parts': [[2009]] } }] } } : { items: [] }))))
+  expect(await findByTitle(t)).toMatchObject({ doi: '10.1145/1542476.1542528', year: '2009' }); expect(await findByTitle('まったく別の題名の論文について')).toBeNull(); vi.unstubAllGlobals()
+})
+it('PDFの作成者欄の、人名ではない値を使わない', async () => {
+  const { goodAuthor, goodTitle, headline } = await import('../../src/lib/files'); for (const a of ['ARRAY(0x2c7cf020)', 'user', 'Administrator', 'DESKTOP\\taro', 'a@b.jp', 'Microsoft Office User', 'pc12345', '']) expect(goodAuthor(a), a).toBe(''); for (const a of ['Mohammad Chuttur', '山田 太郎', '架空一郎、見本花子']) expect(goodAuthor(a)).toBe(a)
+  expect(goodTitle('tracemonkey.pdf')).toBe(false); const it = (str: string, height: number, hasEOL = false) => ({ str, height, hasEOL })
+  expect(headline([it('SIGPLAN Notices', 9, true), it('Trace-based Just-in-Time', 18, true), it('Languages', 18, true), it('Andreas Gal', 11, true), it('12', 30, true)])).toBe('Trace-based Just-in-Time Languages'); expect(headline([it('説明つきナッジの', 18, true), it('効果の検討', 18, true), it('本文です。', 10)])).toBe('説明つきナッジの効果の検討'); expect(headline([])).toBe('')
+})
+it('著者の分からない文献は、題名を語の切れ目で縮めて呼ぶ', async () => {
+  const { shortCite } = await import('../../src/lib/bib'); expect(shortCite(emptyRef({ title: 'Overview of the Technology Acceptance Model: Origins' }))).toBe('Overview of the Technology…'); expect(shortCite(emptyRef({ title: '大学生の生成AI利用に関する実態調査報告書', year: '2024' }))).toBe('大学生の生成AI利用に関する実態… 2024'); expect(shortCite(emptyRef({ title: '短い題名' }))).toBe('短い題名')
+})
