@@ -1,5 +1,6 @@
 import Dexie, { type EntityTable, type Table } from 'dexie'
 import { dbName, spaceId } from './spaces'
+import { installOutbox } from './outbox'
 import { installStamps } from './stamp'
 
 export type Id = string
@@ -76,6 +77,7 @@ export interface Rule { id: Id; wrong: string; right: string; pageId: Id | null;
 export interface Term { id: Id; term: string; note: string; pageId: Id | null; createdAt: number }
 export interface Member { id: Id; name: string; color: number; voice?: number[]; voiceSec: number; createdAt: number }
 export interface Doc { id: Id; pageId: Id | null; recordingId: Id | null; template: string; title: string; body: string; createdAt: number; updatedAt: number }
+export interface Common { id: string; name: string; color?: number; at?: number }
 export interface Setting { key: string; value: unknown }
 /** 文字起こしの途中経過。中断しても続きから再開できる */
 export interface Segment {
@@ -109,6 +111,15 @@ export class ZemiDB extends Dexie {
   chats!: EntityTable<{ id: string; title: string; text: string; schema: object; route: string; at: number; reply?: string }, 'id'>
   tombs!: EntityTable<import('./stamp').Tomb, 'id'>
   trash!: EntityTable<import('./trash').TrashItem, 'id'>
+  /** 同期: 送る前の変更の控え / 最後に送受信した内容の印 */
+  outbox!: EntityTable<import('./outbox').Out, 'key'>
+  known!: EntityTable<{ key: string; h: string }, 'key'>
+  /** 保存先に預けた音声とファイル（n は分けた数） */
+  cloud!: EntityTable<{ id: Id; n: number; size: number }, 'id'>
+  /** 端末のあいだで共通のこと（ワークスペースの名前、つながっている端末） */
+  common!: EntityTable<Common, 'id'>
+  /** このワークスペースの同期の設定と進み具合。鍵を含むので、バックアップには入れない */
+  sync!: Table<import('../sync/engine').SyncRow, string>
   bin!: Table<{ id: Id; seq: number; data: ArrayBuffer }, [string, number]>
   constructor(name = 'zemilog') {
     super(name)
@@ -138,7 +149,8 @@ export class ZemiDB extends Dexie {
     this.version(5).stores({ evolutions: 'id', reviews: 'id, pageId, updatedAt' })
     this.version(6).stores({ chats: 'id, at' })
     this.version(7).stores({ tombs: 'id, at' })
-    installStamps(this)
+    this.version(8).stores({ outbox: 'key', known: 'key', cloud: 'id', common: 'id', sync: 'id' })
+    installStamps(this); installOutbox(this)
   }
 }
 /** 今開いているワークスペースのデータ */

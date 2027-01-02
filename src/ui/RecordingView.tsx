@@ -12,7 +12,7 @@ import { llmReady } from '../ai/llm'
 import { cancel, enqueue, glossary, learnVoice } from '../ai/transcribe'
 import { shareOrSave } from '../lib/files'
 import { extFor, joinParts } from '../lib/media'
-import { applyRules, findSuspects, fmtDate, fmtDur, fmtTime, learnable, replacements, stripFillers, type Replacement, type Suspect } from '../lib/text'
+import { applyRules, findSuspects, fmtDate, fmtDur, fmtSize, fmtTime, learnable, replacements, stripFillers, type Replacement, type Suspect } from '../lib/text'
 import { player } from '../rec/player'
 import { ClaudeSheet } from './Claude'
 import { MakeDoc } from './DocView'
@@ -107,12 +107,14 @@ export function RecordingView({ id, query }: { id: string; query: URLSearchParam
 
 // ---------- 再生 ----------
 function PlayBar({ rec, utts, marks }: { rec: Recording; utts: Utterance[]; marks: Mark[] }) {
-  const p = usePlayer(), on = p.id === rec.id
+  const p = usePlayer(), on = p.id === rec.id, away = useLiveQuery(async () => { const ps = await db.parts.where('recordingId').equals(rec.id).toArray(), ids: string[] = []; for (const x of ps) if (!x.blob && x.size > 0 && x.state === 'closed' && !(await db.bin.where('id').equals(x.id).count())) ids.push(x.id); const up = (await db.cloud.bulkGet(ids)).filter((c) => !!c); return { none: ids.length - up.length, all: ids.length > up.length && ids.length - up.length === ps.length, size: up.reduce((n, c) => n + c.size, 0) } }, [rec.id])
+  useEffect(() => { player.fail = (why) => toast(`音声を受け取れませんでした。${why}`, undefined, 6000) }, [])
   const RATES = [1, 1.25, 1.5, 2, 0.75]
   return <div className="play"><div>
+    {away && (away.none > 0 ? <p className="tiny" style={{ padding: '6px 2px 0' }}>音声は、録音した端末にだけあります。その端末の 設定 &gt; 同期 で「音声も預ける」を入れると、ここでも再生できます。</p> : away.size > 0 && <p className="tiny num" style={{ padding: '6px 2px 0' }}>{p.wait && on ? '音声を受け取っています…' : `音声は、再生すると受け取ります（${fmtSize(away.size)}）`}</p>)}
     <Strip rec={rec} utts={utts} marks={marks} t={on ? p.t : 0} />
     <div className="ctrl">
-      <button className="go" aria-label={p.playing ? '一時停止' : '再生'} onClick={() => player.toggle()}>{p.playing ? <Pause size={22} fill="currentColor" /> : <Play size={22} fill="currentColor" />}</button><button className="ib" aria-label="10秒戻す" onClick={() => player.seek(p.t - 10)}><RotateCcw size={21} /></button><button className="ib" aria-label="10秒進める" onClick={() => player.seek(p.t + 10)}><RotateCw size={21} /></button>
+      <button className="go" aria-label={p.playing ? '一時停止' : '再生'} disabled={!!away?.all} aria-busy={p.wait || undefined} onClick={() => player.toggle()}>{p.playing ? <Pause size={22} fill="currentColor" /> : <Play size={22} fill="currentColor" />}</button><button className="ib" aria-label="10秒戻す" onClick={() => player.seek(p.t - 10)}><RotateCcw size={21} /></button><button className="ib" aria-label="10秒進める" onClick={() => player.seek(p.t + 10)}><RotateCw size={21} /></button>
       <span className="num tiny grow" style={{ textAlign: 'center' }}>{fmtTime(on ? p.t : 0)} / {fmtTime(rec.duration)}</span>
       <button className="ib" aria-label="ここにしおりを付ける" onClick={async () => { await db.marks.add({ id: uid(), recordingId: rec.id, t: p.t, kind: 'bookmark', label: '重要', text: '', createdAt: Date.now() }); toast(`${fmtTime(p.t)} にしおりを付けました`) }}><Bookmark size={21} /></button><button className="ib num" style={{ fontSize: 14, fontWeight: 700 }} aria-label={`再生速度 ${p.rate}倍`} onClick={() => player.rate(RATES[(RATES.indexOf(p.rate) + 1) % RATES.length])}>{p.rate}x</button>
     </div>

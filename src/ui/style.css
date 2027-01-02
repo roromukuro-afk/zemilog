@@ -200,3 +200,6 @@ body:has(.ov) .toasts { top: calc(var(--safe-t, env(safe-area-inset-top)) + 10px
 .spacebtn { display: flex; align-items: center; gap: 11px; width: 100%; min-height: 50px; padding: 5px 8px; border-radius: 10px; text-align: left } .spacebtn b { display: block; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap } .spacebtn small { color: var(--sub); font-size: 12px; font-weight: 400 } .spacebtn.compact { width: auto; max-width: 100%; display: inline-flex; min-height: 44px; padding: 4px 8px; gap: 9px } .spacebtn:active { background: var(--board) }
 .spacerow { border-bottom: 1px solid var(--line) } .spacerow .act { border: 0; min-height: 60px } .spacerow .act[aria-current] { font-weight: 700 }
 @media (hover: hover) and (pointer: fine) { .spacebtn:hover { background: var(--board) } }
+
+/* 同期 */
+p.code { font-size: clamp(25px, 7.6vw, 34px); font-weight: 700; letter-spacing: .06em; text-align: center; padding: 14px 4px; background: var(--board); border-radius: 12px; user-select: all; -webkit-user-select: all; white-space: nowrap } input.code { font-size: 22px; letter-spacing: .08em; text-transform: uppercase } input.code::placeholder { color: var(--sub); opacity: .5 } .play .go[aria-busy=true] { opacity: .55 } .play .go:disabled { opacity: .3 }

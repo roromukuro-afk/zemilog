@@ -2,7 +2,8 @@
 import Dexie from 'dexie'
 import { subtree } from './ops'
 import { pending } from './backup'
-import { db, uid, ZemiDB, type Concept, type Id, type Ref } from './schema'
+import { dropBin, ensureBin } from './bin'
+import { db, uid, ZemiDB, type Concept, type Id, type Part, type Ref } from './schema'
 import { OWN_KEYS, shareSettings } from './settings'
 import { dbName, getSpace, INFO, listSpaces, MAIN, recoverSpaces, remember, shared, SPACE_DAYS, spaceId, type Space } from './spaces'
 import { quietly } from './stamp'
@@ -27,7 +28,7 @@ export async function createSpace(p: { name: string; color: number; id?: string;
   })
   return s
 }
-export async function editSpace(id: string, p: Partial<Pick<Space, 'name' | 'color'>>) { const s = { ...(await getSpace(id))!, ...p }; await shared.spaces.put(s); await sign(s) }
+export async function editSpace(id: string, p: Partial<Pick<Space, 'name' | 'color'>>) { const s = { ...(await getSpace(id))!, ...p }; await shared.spaces.put(s); await sign(s); await within(id, (d) => d.common.update('space', { name: s.name, color: s.color })) }
 /** すぐには消さず、30日間は元に戻せる */
 export async function dropSpace(id: string) { if (id === MAIN) throw new Error('最初のワークスペースは削除できません'); await shared.spaces.update(id, { deletedAt: Date.now() }) }
 export const reviveSpace = (id: string) => shared.spaces.where('id').equals(id).modify((s) => { delete s.deletedAt })
@@ -43,9 +44,9 @@ export async function tendSpaces(): Promise<void> {
   const me = await getSpace(spaceId)
   if (!me || me.deletedAt) { remember(MAIN); location.hash = '#/'; location.reload() }
 }
-export interface SpaceStat { recordings: number; pages: number; waiting: number }
-export const statOf = (id: string): Promise<SpaceStat> => within(id, async (d) => ({ recordings: await d.recordings.count(), pages: await d.pages.count(), waiting: (await pending(d)).recordings }))
-export const statsOf = async () => Object.fromEntries(await Promise.all((await listSpaces()).map(async (s) => [s.id, await statOf(s.id).catch(() => ({ recordings: 0, pages: 0, waiting: 0 }))] as const)))
+export interface SpaceStat { recordings: number; pages: number; waiting: number; sync: boolean }
+export const statOf = (id: string): Promise<SpaceStat> => within(id, async (d) => ({ recordings: await d.recordings.count(), pages: await d.pages.count(), waiting: (await pending(d)).recordings, sync: !!(await d.sync.get('config')) }))
+export const statsOf = async () => Object.fromEntries(await Promise.all((await listSpaces()).map(async (s) => [s.id, await statOf(s.id).catch(() => ({ recordings: 0, pages: 0, waiting: 0, sync: false }))] as const)))
 
 const same = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[\s・･\-_]/g, '')
 /** テーマと子ページを、録音・文献・論点・資料ごと別のワークスペースへ移す。写し終えて照合できるまで、元は消さない */
@@ -61,6 +62,9 @@ export async function moveTheme(pageId: Id, to: string, o: { keep?: boolean; say
   const highlights = await db.highlights.where('fileId').anyOf(files.map((f) => f.id)).toArray(), who = new Set(recs.flatMap((r) => [...r.participants, ...r.speakers.map((s) => s.memberId)])), people = members.filter((m) => who.has(m.id))
   const mentions = await db.mentions.where('targetId').anyOf([...rid, ...take.map((r) => r.id), ...ids]).toArray(), cs = (await db.concepts.bulkGet([...new Set(mentions.map((m) => m.conceptId))])).filter((c): c is Concept => !!c), cid = new Set(cs.map((c) => c.id)), edges = await db.edges.filter((e) => cid.has(e.from) && cid.has(e.to)).toArray()
   const bins = [...parts, ...files].map((x) => x.id)
+  // 別の端末で録った音声は、先に手元へ受け取る。受け取れないものを置き去りにして消さない
+  for (const [i, x] of (parts as Part[]).entries()) { o.say?.(`音声を確かめています（${i + 1}/${parts.length}）`); if (!x.blob && x.size > 0) { await ensureBin(x.id); if (!(await db.bin.where('id').equals(x.id).count())) throw new Error('この端末にない音声があります。録音した端末で移すか、その端末の同期で「音声も預ける」を入れてください。') } }
+  for (const f of files) await ensureBin(f.id)
   await within(to, async (d) => {
     for (const [i, id] of bins.entries()) { o.say?.(`音声とファイルを移しています（${i + 1}/${bins.length}）`); for (const seq of (await db.bin.where('id').equals(id).primaryKeys()) as [string, number][]) { const row = await db.bin.get(seq); if (row) await d.bin.put(row) } }
     o.say?.('記録を移しています')
@@ -91,7 +95,7 @@ export async function moveTheme(pageId: Id, to: string, o: { keep?: boolean; say
       await db.pages.bulkDelete(ids)
     }))
     for (const r of refs) if (!left.includes(r)) await db.refs.where('id').equals(r.id).modify((x) => { x.pageIds = x.pageIds.filter((p) => !ids.includes(p)) })
-    await db.bin.where('id').anyOf([...parts.map((p) => p.id), ...drop]).delete()
+    await dropBin([...parts.map((p) => p.id), ...drop])
   }
   return { recordings: recs.length, refs: take.length }
 }

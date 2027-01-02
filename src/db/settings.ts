@@ -12,6 +12,8 @@ export interface Settings {
   micMode: 'room' | 'near'
   bitrate: number
   modelBase: string
+  /** 同期の受け口（server/sync.mjs） */
+  syncBase: string
   hideFillers: boolean
   learnVoices: boolean
   theme: 'auto' | 'light' | 'dark'
@@ -27,14 +29,14 @@ export const DEFAULTS: Settings = {
   engine: 'local', autoTranscribe: true, llm: 'none',
   geminiKey: '', claudeKey: '',
   geminiAsrModel: 'gemini-transcribe-1', geminiModel: 'gemini-flash-latest', claudeModel: 'claude-opus-5-6',
-  micMode: 'room', bitrate: 48000, modelBase: 'https://huggingface.co',
+  micMode: 'room', bitrate: 48000, modelBase: 'https://huggingface.co', syncBase: 'https://br-billowing-sound-bss1i010-sync.compute.c-7.ap-southeast-1.aws.neon.tech',
   hideFillers: false, learnVoices: true, theme: 'auto', consentNote: true,
   recMode: 'open', bgTest: null, autoDim: true, notifyStop: false,
 }
 /** 書き出しに含めない項目（APIキー） */
 export const SECRET_KEYS = ['geminiKey', 'claudeKey']
 /** 端末ごとの値。別の端末へは持ち込まない */
-export const DEVICE_KEYS = ['recMode', 'bgTest', 'notifyStop']
+export const DEVICE_KEYS = ['recMode', 'bgTest', 'notifyStop', 'syncOwner', 'syncDevice']
 
 /** ワークスペースごとに変えられる設定。ほかはすべて共通 */
 export const OWN_KEYS: (keyof Settings)[] = ['engine', 'llm', 'autoTranscribe', 'learnVoices']

@@ -20,8 +20,10 @@ export const readLog = async (d: ZemiDB = db): Promise<Log | null> => ((await d.
 /** まだ書き出していない録音とファイル */
 export async function pending(d: ZemiDB = db) {
   const log = await readLog(d), done = new Set(log?.ids)
+  if ((await d.common.where('id').startsWith('dev:').count()) > 1) for (const id of (await d.cloud.toCollection().primaryKeys()) as Id[]) done.add(id)
   const live = new Set((await d.recordings.where('status').equals('saved').primaryKeys()) as Id[])
-  const parts = (await d.parts.toArray()).filter((p) => !done.has(p.id) && live.has(p.recordingId)), files = (await d.files.toArray()).filter((f) => !done.has(f.id))
+  const held = new Set(((await d.bin.toCollection().primaryKeys()) as unknown as [Id, number][]).map(([id]) => id)), here = (x: { id: Id; blob?: Blob }) => !!x.blob || held.has(x.id)
+  const parts = (await d.parts.toArray()).filter((p) => !done.has(p.id) && live.has(p.recordingId) && here(p)), files = (await d.files.toArray()).filter((f) => !done.has(f.id) && here(f))
   return { at: log?.at ?? null, recordings: new Set(parts.map((p) => p.recordingId)).size, files: files.length, ids: [...parts, ...files].map((x) => x.id), size: [...parts, ...files].reduce((n, x) => n + x.size, 0) }
 }
 export async function markDone(ids: Id[], at = Date.now(), d: ZemiDB = db) {
@@ -77,7 +79,8 @@ export async function exportBackup(o: BackupOptions, onProgress?: (p: number) =>
 
 const ASR = ['asr', 'asrEngine', 'asrProgress', 'asrStage', 'asrError', 'speakers', 'summary'] as const
 /** 手元と相手の行を重ねる。新しいほうを残し、片方でだけ済んだ文字起こしは失わない */
-function newer(t: string, mine: { id: Id } | undefined, theirs: { id: Id }): { id: Id } | null {
+/** 同じ行が両方にあるとき、どちらを残すか。null は手元のまま */
+export function newer(t: string, mine: { id: Id } | undefined, theirs: { id: Id }): { id: Id } | null {
   if (!mine) return theirs
   const a = mtOf(mine), b = mtOf(theirs), take = b > a || (!a && !b)
   if (t === 'recordings') {

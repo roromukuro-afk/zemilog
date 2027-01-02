@@ -16,7 +16,7 @@ const part = async (rec: string, size = 9_000_000) => { await db.parts.add({ id:
 it('ワークスペースは互いに見えず、共通の設定だけを分け合う', async () => {
   await seedFlow(); await setSetting('geminiKey', 'KEY'); await setSetting('llm', 'gemini'); await db.members.add({ id: 'm', name: '田中', color: 0, voiceSec: 0, createdAt: 1 }); await db.rules.bulkAdd([{ id: 'r1', wrong: 'a', right: 'b', pageId: null, hits: 0, enabled: true, createdAt: 1 }, { id: 'r2', wrong: 'c', right: 'd', pageId: 'x', hits: 0, enabled: true, createdAt: 1 }])
   const a = await createSpace({ name: '個人研究', color: 3 }), b = await createSpace({ name: 'ゼミB', color: 1, people: true }); expect((await listSpaces()).map((s) => s.name)).toEqual(['マイワークスペース', '個人研究', 'ゼミB'])
-  expect(await statOf(a.id)).toEqual({ recordings: 0, pages: 0, waiting: 0 }); expect((await statOf(MAIN)).recordings).toBe(3); expect(await within(a.id, (d) => d.members.count())).toBe(0); expect(await within(b.id, async (d) => [await d.members.count(), (await d.rules.toArray()).map((r) => r.id)])).toEqual([1, ['r1']])
+  expect(await statOf(a.id)).toEqual({ recordings: 0, pages: 0, waiting: 0, sync: false }); expect((await statOf(MAIN)).recordings).toBe(3); expect(await within(a.id, (d) => d.members.count())).toBe(0); expect(await within(b.id, async (d) => [await d.members.count(), (await d.rules.toArray()).map((r) => r.id)])).toEqual([1, ['r1']])
   expect((await db.settings.toArray()).some((r) => r.key === 'geminiKey')).toBe(false); expect((await shared.settings.get('geminiKey'))!.value).toBe('KEY'); expect(await within(a.id, async (d) => (await d.settings.get('llm'))!.value)).toBe('gemini') // 使い方は写し、キーは共通の置き場所に1つだけ
   expect(await getSettings()).toMatchObject({ geminiKey: 'KEY', llm: 'gemini' })
 })

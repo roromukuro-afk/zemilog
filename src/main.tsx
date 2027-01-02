@@ -5,6 +5,7 @@ import { db } from './db/schema'
 import { KEEP_TOMB } from './db/stamp'
 import { purgeExpired } from './db/trash'
 import { tendSpaces } from './db/workspace'
+import { startSync } from './sync/run'
 import { importAudio, recorder, recoverInterrupted } from './rec/recorder'
 import { isDesk } from './lib/device'
 import { errText, go, toast } from './ui/kit'
@@ -21,6 +22,7 @@ async function boot() {
   if (n) toast(`前回途中で終わった録音${n}件を復旧しました`, undefined, 6000)
   await takeShared()
   void kick()
+  void startSync().catch((e) => console.warn(e))
   void purgeExpired().catch((e) => console.warn(e))
   void db.tombs.where('at').below(Date.now() - KEEP_TOMB).delete().catch((e) => console.warn(e))
 }

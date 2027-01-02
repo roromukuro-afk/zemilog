@@ -2,7 +2,7 @@
 import { partBlob } from '../db/bin'
 import { db, type Id, type Part } from '../db/schema'
 
-export interface PlayerSnap { id: Id | null; playing: boolean; t: number; duration: number; rate: number }
+export interface PlayerSnap { id: Id | null; playing: boolean; t: number; duration: number; rate: number; /** 音声を読み出している・受け取っているあいだ */ wait: boolean }
 /** 0.05秒の無音（8kHz モノラル WAV） */
 const SILENT = `data:audio/wav;base64,${btoa('RIFF\xb4\x01\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x40\x1f\x00\x00\x40\x1f\x00\x00\x01\x00\x08\x00data\x90\x01\x00\x00' + '\x80'.repeat(400))}`
 class Player {
@@ -10,7 +10,9 @@ class Player {
   private parts: Part[] = []
   private cur = -1
   private url = ''
-  private snap: PlayerSnap = { id: null, playing: false, t: 0, duration: 0, rate: 1 }
+  private snap: PlayerSnap = { id: null, playing: false, t: 0, duration: 0, rate: 1, wait: false }
+  /** 音声を受け取れなかったときの知らせ先 */
+  fail: (why: string) => void = () => {}
   private subs = new Set<() => void>()
   private wantPlay = false
   private unlocked = false
@@ -47,8 +49,9 @@ class Player {
   private async open(i: number, at: number) {
     const a = this.el(), p = this.parts[i]
     if (i !== this.cur) {
-      const blob = await partBlob(p)
-      if (!blob) return
+      this.set({ wait: true })
+      const blob = await partBlob(p).catch((e) => { this.fail(e instanceof Error ? e.message : String(e)); return null }).finally(() => this.set({ wait: false }))
+      if (!blob) { this.wantPlay = false; return }
       this.cur = i
       if (this.url) URL.revokeObjectURL(this.url)
       this.url = URL.createObjectURL(blob)

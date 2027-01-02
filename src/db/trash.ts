@@ -2,7 +2,7 @@
  * ごみ箱。消したものは行ごとここへ移し、30日間は元に戻せる。
  * 音声やPDFの中身（bin / chunks）は動かさず、完全に消すときに片づける。
  */
-import { delBin, putBin } from './bin'
+import { dropBin, putBin } from './bin'
 import { db, uid, type Id, type Ref } from './schema'
 import { subtree } from './ops'
 import { quietly } from './stamp'
@@ -96,7 +96,7 @@ export async function purge(ids: Id[]) {
   const list = (await db.trash.bulkGet(ids)).filter((t) => !!t)
   for (const t of list) {
     const own = [...(t.rows.parts ?? []), ...(t.rows.files ?? [])].map((r) => r.id)
-    await delBin(own)
+    await dropBin(own)
     for (const p of t.rows.recordings ?? []) await db.chunks.where('recordingId').equals(p.id).delete()
     await db.trash.delete(t.id)
   }
