@@ -57,7 +57,7 @@ export function asksOf(utts: Utterance[], nodes: DNode[], terms: string[], theme
   const add = (a: Omit<AskItem, 'id' | 'q'>) => { const q = query(a.text); if (q && !out.some((o) => o.q === q || o.text === a.text)) out.push({ id: `${out.length}`, q, ...a }) }
   for (const n of nodes) { if ((n.type === 'question' || n.type === 'open') && !kids(n.id).some((k) => k.type === 'answer' || k.type === 'decision')) add({ text: n.text, why: n.type === 'open' ? '未解決のまま残っています' : '答えがまだ出ていません', uttId: n.uttIds[0] }); if (n.type === 'claim' && !kids(n.id).some((k) => k.type === 'evidence')) add({ text: n.text, why: '根拠がまだ挙がっていません', uttId: n.uttIds[0] }) }
   for (const u of utts) if (out.length < 8 && CUE.test(u.text) && u.text.length >= 10) { const s = u.text.split(/(?<=[。？！?!])/).find((x) => CUE.test(x)) ?? u.text; if (s.length >= 8) add({ text: s.trim(), why: '会話の中で、確かめたいと話していました', uttId: u.id }) }
-  if (!out.length && terms.length > 1) out.push({ id: 't', q: [...firm, ...terms.filter((t) => WEAK.test(t))].slice(0, 2).join(' '), text: [...firm, ...terms.filter((t) => WEAK.test(t))].slice(0, 2).join('と'), why: 'この回で多く話されていました' })
+  if (!out.length && firm.length) out.push({ id: 't', q: [...firm, ...terms.filter((t) => WEAK.test(t))].slice(0, 2).join(' '), text: [...firm, ...terms.filter((t) => WEAK.test(t))].slice(0, 2).join('と'), why: 'この回で多く話されていました' })
   return out.slice(0, 6)
 }
 const openOf = (nodes: DNode[]) => nodes.filter((n) => !n.done && (n.type === 'todo' || n.type === 'open' || (n.type === 'question' && !nodes.some((k) => k.parentId === n.id && (k.type === 'answer' || k.type === 'decision')))))
