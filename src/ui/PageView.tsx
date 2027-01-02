@@ -14,6 +14,7 @@ import { MarksList } from './Marks'
 import { Md } from './Md'
 import { MakeDoc } from './DocView'
 import { NodeTree } from './Nodes'
+import { openBring } from './Bring'
 import { NewReview, ReviewItem } from './Review'
 import { MoveTheme } from './Spaces'
 
@@ -57,7 +58,7 @@ export function PageView({ id, query }: { id: string; query: URLSearchParams }) 
         {tab !== 'top' && tab !== 'flow' && hasKids && <label className="row sub" style={{ minHeight: 40 }}><input type="checkbox" checked={deep} onChange={(e) => setDeep(e.target.checked)} style={{ width: 20, height: 20 }} />子ページの分も表示</label>}
         {tab === 'top' && <Overview page={page} pages={pages} recs={d.allRecs} />}
         {tab === 'recs' && <>
-          <div className="row wrap" style={{ paddingBottom: 6 }}><a className="btn red" href={`#/rec?page=${id}`}>このテーマで録音</a><a className="btn" href={`#/rec?page=${id}&import=1`}><Upload size={17} />音声を取り込む</a></div>
+          <div className="row wrap" style={{ paddingBottom: 6 }}><a className="btn red" href={`#/rec?page=${id}`}>このテーマで録音</a><button className="btn" onClick={() => openBring(id)}><Upload size={17} />取り込む</button></div>
           {d.recs.map((r) => <RecItem key={r.id} r={r} sub={where(r.pageId)} />)}{!d.recs.length && <p className="empty">まだ録音がありません。</p>}
         </>}
         {tab === 'marks' && <MarksList recs={d.recs} />}

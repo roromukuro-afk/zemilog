@@ -27,6 +27,8 @@ async function once(w: Want) {
   // 録音中は、音声の受け渡しを控えて録音を優先する
   const run = async (d: ZemiDB) => { const c = await configOf(d), idle = recorder.getSnapshot().state === 'idle'; if (!c) return; await syncOnce(d, { blobs: idle }); if (idle && c.ahead) await receiveAll(d) }
   await run(db)
+  // 届いた録音があれば、文字起こしの続きや聞き直しに回す
+  if (recorder.getSnapshot().state === 'idle') void import('../ai/transcribe').then((m) => m.kick()).catch((e) => console.warn(e))
   if (w.all) for (const s of await listSpaces()) if (s.id !== spaceId) await within(s.id, run).catch((e) => console.warn(e))
 }
 export async function startSync() {

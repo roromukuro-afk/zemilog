@@ -1,5 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import { BookOpen, FolderTree, Keyboard, Mic, Plus, Search as SearchI, Settings as Gear, Waypoints } from 'lucide-react'
+import { BookOpen, FolderTree, Keyboard, Mic, Plus, Search as SearchI, Settings as Gear, Waypoints, Upload } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { db, uid } from '../db/schema'
@@ -8,6 +8,7 @@ import { fmtTime } from '../lib/text'
 import { player } from '../rec/player'
 import { createPage, Tree } from './Home'
 import { go, Sheet, toast } from './kit'
+import { openBring } from './Bring'
 import { SpaceButton } from './Spaces'
 
 const LINKS = [['', 'テーマ', FolderTree, ['', 'p', 'r', 'd', 'unfiled', 'marks']], ['refs', '文献', BookOpen, ['refs', 'ref', 'file', 'review']], ['graph', 'つながり', Waypoints, ['graph']], ['search', '検索', SearchI, ['search']], ['settings', '設定', Gear, ['settings']]] as const
@@ -17,6 +18,7 @@ export function Side({ at, id, live }: { at: string; id: string; live: boolean }
   useEffect(() => { const h = () => setHelp(true); addEventListener('zemi-help', h); return () => removeEventListener('zemi-help', h) }, [])
   return <aside className="side"><SpaceButton />
     <a className="btn red" href={at === 'p' && !live ? `#/rec?page=${id}` : '#/rec'}><Mic size={19} />{live ? '録音画面へ' : '録音する'}</a>
+    <button className="btn" onClick={() => openBring(at === 'p' ? id : null)}><Upload size={18} />取り込む</button>
     <nav aria-label="メニュー">{LINKS.map(([to, l, I, on]) => <a key={to} href={`#/${to}`} aria-current={(on as readonly string[]).includes(at) ? 'page' : undefined}><I size={20} />{l}</a>)}</nav>
     <div className="row stitle"><span className="grow">テーマ</span><button className="ib" aria-label="テーマを作る" onClick={() => createPage(null)}><Plus size={18} /></button></div>
     <div className="stree">{d && <Tree pages={d.pages} recs={d.recs} parent={null} current={at === 'p' ? id : at === 'r' ? d.recs.find((r) => r.id === id)?.pageId ?? undefined : undefined} />}</div>

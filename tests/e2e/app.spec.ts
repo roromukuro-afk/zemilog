@@ -75,7 +75,7 @@ test('論点・宿題・用語のつながり・資料の書き出し', async ({
   await page.getByRole('button', { name: '論点に整理' }).click(); await expect(page.locator('.nd').first()).toBeVisible(); await page.screenshot({ path: 'shots/nodes.png' })
   await page.locator('.nd', { hasText: '質問紙の案' }).last().locator('.nb').click(); await expect(page.getByText('もとの発言')).toBeVisible(); await page.getByRole('button', { name: '閉じる' }).click()
   await page.getByRole('button', { name: '項目を足す' }).click(); await page.getByLabel('内容').fill('手で加えた論点'); await page.getByRole('button', { name: '加える' }).click(); await expect(page.locator('.nd', { hasText: '手で加えた論点' })).toBeVisible()
-  await page.getByRole('tab', { name: '文字起こし' }).click(); await page.getByRole('button', { name: '用語のつながり' }).click(); await page.getByRole('button', { name: '見る' }).click()
+  await page.getByRole('tab', { name: '文字', exact: true }).click(); await page.getByRole('button', { name: '用語のつながり' }).click(); await page.getByRole('button', { name: '見る' }).click()
   const cv = page.locator('.graph canvas'); await expect(cv).toHaveAttribute('aria-label', /透明性/); await page.waitForTimeout(500); await page.screenshot({ path: 'shots/graph.png' })
   await page.goto('/#/'); await expect(page.getByText('残っている宿題')).toBeVisible()
   await page.goto('/#/r/rec1?tab=docs'); await page.getByRole('button', { name: '資料を作る' }).click(); await page.getByRole('button', { name: /^議事録/ }).click()

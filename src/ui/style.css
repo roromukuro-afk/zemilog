@@ -203,3 +203,8 @@ body:has(.ov) .toasts { top: calc(var(--safe-t, env(safe-area-inset-top)) + 10px
 
 /* 同期 */
 p.code { font-size: clamp(25px, 7.6vw, 34px); font-weight: 700; letter-spacing: .06em; text-align: center; padding: 14px 4px; background: var(--board); border-radius: 12px; user-select: all; -webkit-user-select: all; white-space: nowrap } input.code { font-size: 22px; letter-spacing: .08em; text-transform: uppercase } input.code::placeholder { color: var(--sub); opacity: .5 } .play .go[aria-busy=true] { opacity: .55 } .play .go:disabled { opacity: .3 }
+
+/* 広げる */
+.grow-tab h2 { display: flex; align-items: center; gap: 8px; margin-bottom: 6px } .grow-tab h2 svg { color: var(--sub); flex: none } .grow-tab .tag { display: inline-block; padding: 1px 9px; margin-bottom: 4px }
+
+.sheet .act:has(br) { padding-block: 11px; line-height: 1.5 }

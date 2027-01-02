@@ -1,16 +1,24 @@
 /** 端末内モデルの取得と保管（Cache Storage）。一度取得すればオフラインで使える */
-export interface ModelFile { key: 'seg' | 'emb' | 'asr' | 'tokens' | 'odet' | 'orec' | 'odict'; path: string; size: number }
+export interface ModelFile { key: 'seg' | 'emb' | 'asr' | 'tokens' | 'odet' | 'orec' | 'odict' | 'henc' | 'hwts' | 'hdec' | 'hjoin' | 'htok'; path: string; size: number }
+const HAAS = 'csukuangfj/sherpa-onnx-nemo-haas-ja-v1.5-int4/resolve/main'
 export const MODELS: Record<ModelFile['key'], ModelFile> = {
   seg: { key: 'seg', path: 'csukuangfj/sherpa-onnx-pyannote-segmentation-3-0/resolve/main/model.int8.onnx', size: 1540506 },
   emb: { key: 'emb', path: 'csukuangfj/speaker-embedding-models/resolve/main/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx', size: 28281165 },
   asr: { key: 'asr', path: 'csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/model.int8.onnx', size: 239233841 },
   tokens: { key: 'tokens', path: 'csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/tokens.txt', size: 315894 },
+  henc: { key: 'henc', path: `${HAAS}/encoder.int4.onnx`, size: 41939117 },
+  hwts: { key: 'hwts', path: `${HAAS}/encoder.int4.weights`, size: 346660864 },
+  hdec: { key: 'hdec', path: `${HAAS}/decoder.int8.onnx`, size: 4000983 },
+  hjoin: { key: 'hjoin', path: `${HAAS}/joiner.int8.onnx`, size: 3057993 },
+  htok: { key: 'htok', path: `${HAAS}/tokens.txt`, size: 28704 },
   odet: { key: 'odet', path: 'PaddlePaddle/PP-OCRv5_mobile_det_onnx/resolve/main/inference.onnx', size: 4826518 },
   orec: { key: 'orec', path: 'PaddlePaddle/PP-OCRv5_mobile_rec_onnx/resolve/main/inference.onnx', size: 16534782 },
   odict: { key: 'odict', path: 'PaddlePaddle/PP-OCRv5_mobile_rec_onnx/resolve/main/inference.yml', size: 148345 },
 }
 export const SPEAKER_SET = [MODELS.seg, MODELS.emb]
 export const FULL_SET = [MODELS.seg, MODELS.emb, MODELS.asr, MODELS.tokens]
+/** 高精度の聞き直し用。約400MBでメモリも1GB近く使うため、パソコンだけで使う */
+export const PRECISE_SET = [MODELS.henc, MODELS.hwts, MODELS.hdec, MODELS.hjoin, MODELS.htok]
 /** 文字の読み取り用 */
 export const OCR_SET = [MODELS.odet, MODELS.orec, MODELS.odict]
 const CACHE = 'zemilog-models-v1'
@@ -34,7 +42,7 @@ export async function downloadModels(set: ModelFile[], base: string, onProgress:
     const count = new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({
       transform(x, ctl) { got += x.byteLength; onProgress(done + got, total); ctl.enqueue(x) },
     })
-    await c.put(keyOf(m), new Response(res.body.pipeThrough(count), { headers: { 'content-type': 'application/octet-stream' } }))
+    try { await c.put(keyOf(m), new Response(res.body.pipeThrough(count), { headers: { 'content-type': 'application/octet-stream' } })) } catch (e) { await c.delete(keyOf(m)).catch(() => {}); signal?.throwIfAborted(); throw (e as Error)?.name === 'QuotaExceededError' ? new Error(`ブラウザーの空き容量が足りません。約${Math.ceil(total / 1048576)}MB必要です`) : e }
     if (got !== m.size) { await c.delete(keyOf(m)); throw new Error('モデルのダウンロードが途中で切れました。もう一度お試しください。') }
     done += got
   }

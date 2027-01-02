@@ -46,7 +46,7 @@ for (let i = 0, bits = Math.log2(NFFT); i < NFFT; i++) {
   for (let b = 0; b < bits; b++) r |= ((i >> b) & 1) << (bits - 1 - b)
   rev[i] = r
 }
-function fft(re: Float64Array, im: Float64Array) {
+export function fft(re: Float64Array, im: Float64Array) {
   for (let i = 0; i < NFFT; i++) {
     const j = rev[i]
     if (j > i) {

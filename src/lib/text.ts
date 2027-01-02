@@ -127,7 +127,7 @@ export function editDistance(a: string, b: string, max = Infinity): number {
   return d[b.length]
 }
 
-export interface Suspect { start: number; end: number; kind: 'low' | 'term' | 'repeat' | 'ai'; right?: string; reason: string }
+export interface Suspect { start: number; end: number; kind: 'low' | 'term' | 'repeat' | 'ai' | 'ear'; right?: string; reason: string }
 /** 不自然な箇所を探す: 認識の自信が低い語・用語集とわずかに違う語・同じ語句の繰り返し */
 export function findSuspects(text: string, low: [number, number][], glossary: string[]): Suspect[] {
   const out: Suspect[] = []

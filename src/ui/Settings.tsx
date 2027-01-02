@@ -11,6 +11,8 @@ import { applyRulesToAll, kick } from '../ai/transcribe'
 import { deleteModels, downloadModels, FULL_SET, modelReady, SPEAKER_SET } from '../engine/models'
 import { fmtDate, fmtSize, fmtTime } from '../lib/text'
 import { BackupSheet, runImport } from './Backup'
+import { isDesk } from '../lib/device'
+import { useHearing, usePrecise } from './Bring'
 import { useSpaces } from './Spaces'
 import { useSyncLabel } from './Sync'
 import { Busy, confirmDlg, errText, Field, promptDlg, Sheet, Switch, toast, useDraft, useTask } from './kit'
@@ -51,6 +53,7 @@ export function Settings() {
           {s.engine === 'local' ? <><p className="sub">無料で、音声は端末の外に出ません。最初に音声モデル（約{Math.round(size / 1048576)}MB）をダウンロードします。専門用語は間違えやすいので、修正の学習と用語集を活用してください。</p>{ready && (ready.full ? <Row label="音声モデル" sub="ダウンロード済み"><button className="btn sm" onClick={async () => { if (await confirmDlg('音声モデルを削除しますか？', '端末内の文字起こしに再び使うには、ダウンロードし直す必要があります。', '削除')) { await deleteModels(); refresh() } }}>削除</button></Row> : <button className="btn pri" disabled={!!t.busy} onClick={() => load(FULL_SET)}><Download size={18} />音声モデルをダウンロード</button>)}</>
             : <><p className="sub">端末内より正確で、長い録音も短時間で終わります。音声は Google に送信されます。</p><p className="note warn">Gemini の無料枠で送った内容は、Google の製品改善に使われることがあります。未発表の研究や個人情報を扱う場合は、有料枠のキーか「端末内で処理」を選んでください。</p><Text k="geminiKey" label="Gemini APIキー" type="password" placeholder="AIza…" /><div className="row wrap"><button className="btn sm" disabled={!s.geminiKey || !!t.busy} onClick={check}>接続を確かめる</button><a className="sub" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">キーを取得</a></div><Text k="geminiAsrModel" label="文字起こしモデル" /><button className="btn sm" disabled={!s.geminiKey || !!t.busy} onClick={() => attempt('speech', '最新の録音の冒頭で試しています', testSpeech)}>文字起こしを試す</button><Said k="speech" />
               {ready && !ready.spk && <div className="note col"><span>約10分ごとに分けて処理するため、同じ人を録音全体で見分けるには声紋モデル（約30MB）が必要です。</span><button className="btn sm" disabled={!!t.busy} onClick={() => load(SPEAKER_SET)}><Download size={16} />声紋モデルをダウンロード</button></div>}</>}
+          {isDesk && <Precise on={s.relisten} set={(v) => set('relisten', v)} />}
           <Row label="録音後すぐに文字起こしする"><Switch label="録音後すぐに文字起こしする" on={s.autoTranscribe} set={(v) => set('autoTranscribe', v)} /></Row>
         </section>
         <section className="col"><h2>論点整理・校正・資料作成のAI</h2>
@@ -76,11 +79,18 @@ export function Settings() {
           <input ref={file} hidden type="file" multiple accept=".zip,application/zip" onChange={(e) => { const f = [...(e.target.files ?? [])]; e.target.value = ''; if (f.length) void runImport(t, f).then(refresh) }} />
           <Link href="#/settings/trash" label="ごみ箱" n={`${counts?.trash ?? 0}件`} />
           <details><summary className="sub" style={{ minHeight: 40 }}>詳細設定</summary><Text k="modelBase" label="音声モデルの配布元" /><Text k="syncBase" label="同期の保存先" /></details>
-          <p className="tiny">端末内の文字起こしには SenseVoiceSmall（FunAudioLLM）、話者分離には pyannote segmentation 3.0 と 3D-Speaker CAM++、文字の読み取りには PP-OCRv5 を使っています。</p></section>
+          <p className="tiny">端末内の文字起こしには SenseVoiceSmall（FunAudioLLM）、高精度の聞き直しには Haas-ja-v1.5（Third Intelligence、Apache-2.0）、話者分離には pyannote segmentation 3.0 と 3D-Speaker CAM++、文字の読み取りには PP-OCRv5 を使っています。</p></section>
       </main>
       {exp && <BackupSheet t={t} onClose={() => setExp(false)} />}
     </div>
   )
+}
+/** パソコンで、届いた録音を高精度に聞き直す */
+function Precise({ on, set }: { on: boolean; set: (v: boolean) => void }) {
+  const x = usePrecise(), now = useHearing()
+  return <div className="note col"><b>このパソコンで、より正確に聞き直す</b><span className="sub">録音した端末の文字起こしを、新しい聞き取り（Haas）でもう一度確かめます。会話の音声での比較では、誤りが約3分の1減りました（12.4% → 8.1%）。無料で、音声はこのパソコンの外に出ません。結果は同期で、ほかの端末にも届きます。</span><Busy t={x.t} />{x.p !== null && <div className="bar"><i style={{ width: `${x.p * 100}%` }} /></div>}
+    {x.ready === false && <button className="btn" style={{ justifySelf: 'start' }} disabled={!!x.t.busy} onClick={() => { void x.load() }}><Download size={17} />ダウンロード（{fmtSize(x.size)}）</button>}
+    {x.ready && <Row label="届いた録音を自動で聞き直す" sub={now ? `聞き直しています ${Math.round(now.p * 100)}%` : 'このパソコンでゼミログを開いているあいだに進めます'}><Switch label="届いた録音を自動で聞き直す" on={on} set={set} /></Row>}</div>
 }
 export function Rules() {
   const list = useLiveQuery(() => db.rules.toArray(), [], []), pages = useLiveQuery(() => db.pages.toArray(), [], []), [e, setE] = useState<Rule | null>(null)

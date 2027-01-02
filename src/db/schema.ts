@@ -15,11 +15,16 @@ export interface Speaker { id: string; name?: string; memberId?: Id; color: numb
 export type AsrState = 'none' | 'queued' | 'running' | 'done' | 'error'
 export interface Recording {
   id: Id; pageId: Id | null; title: string; createdAt: number; duration: number
-  status: 'recording' | 'saved'; source: 'mic' | 'import'; participants: Id[]; speakerCount?: number
+  status: 'recording' | 'saved'; source: 'mic' | 'import' | 'text'; participants: Id[]; speakerCount?: number
   gaps: Gap[]; recovered?: boolean
   asr: AsrState; asrEngine?: 'local' | 'gemini'; asrProgress?: number; asrStage?: string; asrError?: string
   speakers: Speaker[]; summary?: string
+  /** 聞き終えた種類 */
+  ears?: Ear[]
+  /** AIと広げた内容（要点・別の見方・検索語） */
+  grow?: Grow
 }
+export interface Grow { at: number; points: { text: string; uttIds: Id[] }[]; views: { id: Id; kind: 'counter' | 'premise' | 'gap' | 'example' | 'question'; text: string; why: string; uttIds: Id[]; /** 論点に加えたか */ kept?: boolean }[]; searches: { q: string; why: string }[] }
 /** 録音の実体。長時間でも壊れないよう約10分ごとに独立したファイルへ分ける */
 export interface Part {
   id: Id; recordingId: Id; idx: number; offset: number; duration: number; mime: string; size: number
@@ -35,7 +40,12 @@ export interface Utterance {
   low: [number, number][]; edited?: boolean; fixes?: Fix[]; learned?: { wrong: string; right: string }[]
   /** 指摘されたが「このままでよい」とした語 */
   ok?: string[]
+  /** 本文がどの聞き取りによるものか（なければ録音の asrEngine） / ほかの聞き取り */
+  by?: Ear; alts?: Alt[]
 }
+/** 聞き取りの種類: 端末内 / 高精度（パソコン） / Gemini / ほかのアプリ */
+export type Ear = 'sense' | 'haas' | 'gemini' | 'other'
+export interface Alt { by: Ear; text: string; /** ほかのアプリの名前など */ name?: string }
 export type MarkKind = 'bookmark' | 'memo' | 'photo' | 'ref'
 export interface Mark {
   id: Id; recordingId: Id; t: number; kind: MarkKind; label: string; text: string; fileId?: Id; refId?: Id; createdAt: number

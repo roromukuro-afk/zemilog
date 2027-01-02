@@ -22,11 +22,14 @@ const MAX_UPLOAD = 13_500_000
 const CLIP_SEC = 12
 
 let running: { id: Id; abort: AbortController } | null = null
-let kicked = false
+let kicked = false, again = false, used = false, ear: AbortController | null = null
+const wants: { id: Id; ear: 'sense' | 'haas' | 'gemini'; ok: (n: number) => void; ng: (e: unknown) => void; abort: AbortController }[] = []
 
 export async function enqueue(id: Id, reset = false) {
   if (reset) await db.segments.where('recordingId').equals(id).delete()
-  await db.recordings.update(id, { asr: 'queued', asrError: undefined, asrProgress: 0 })
+  await db.recordings.update(id, { asr: 'queued', asrError: undefined, asrProgress: 0, ears: undefined })
+  ear?.abort() // 新しい文字起こしを優先し、聞き直しはあとで続きから
+  if (kicked) again = true
   void kick()
 }
 export async function cancel(id: Id) {
@@ -46,10 +49,29 @@ export async function kick() {
       if (!r) break
       await run(r)
     }
-  }) } finally { kicked = false; stopEngine(); releaseDecodeCache() }
+    // 頼まれた聞き直し、そのあと、届いた録音の高精度の聞き直し
+    const { nextToHear, relisten } = await import('./relisten'), tried = new Set<Id>()
+    for (;;) {
+      if (await db.recordings.where('asr').equals('queued').count()) { again = true; break }
+      const w = wants.shift(), r = w ? undefined : await nextToHear()
+      if (!w && (!r || tried.has(r.id))) break
+      if (r) tried.add(r.id)
+      used = true; ear = w?.abort ?? new AbortController()
+      try { const n = await relisten(w?.id ?? r!.id, w?.ear ?? 'haas', { signal: ear.signal }); w?.ok(n) } catch (e) { if (w) w.ng(e); else if (!ear.signal.aborted) { console.warn(e); break } } finally { ear = null }
+    }
+  }) } finally { kicked = false; if (used) { used = false; stopEngine(); releaseDecodeCache() } if (again || wants.length) { again = false; void kick() } }
+}
+/** 1つの録音を、別の聞き取りで確かめる。自動の聞き直しより先に行う */
+export function askToHear(id: Id, by: 'sense' | 'haas' | 'gemini', signal?: AbortSignal): Promise<number> {
+  return new Promise((ok, ng) => {
+    const abort = new AbortController(), w = { id, ear: by, ok, ng, abort }
+    signal?.addEventListener('abort', () => { const i = wants.indexOf(w); if (i >= 0) { wants.splice(i, 1); ng(signal.reason) } else abort.abort(signal.reason) }, { once: true })
+    wants.push(w); if (kicked) { ear?.abort(); again = true } else void kick()
+  })
 }
 
 async function run(rec: Recording) {
+  used = true
   const st = await getSettings()
   const abort = new AbortController()
   running = { id: rec.id, abort }

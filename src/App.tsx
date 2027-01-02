@@ -19,6 +19,7 @@ import { Search } from './ui/Search'
 import { Members, Rules, Settings, Terms } from './ui/Settings'
 import { AllMarks } from './ui/Marks'
 import { Trash } from './ui/Trash'
+import { BringHost } from './ui/Bring'
 import { useLeave } from './ui/Spaces'
 import { SyncView } from './ui/Sync'
 const Graph = lazy(() => import('./ui/Graph').then((m) => ({ default: m.Graph })))
@@ -39,7 +40,7 @@ export function App() {
   return <>
     <Guard at={location.hash}><Suspense fallback={<div className="app" />}>{screen}</Suspense></Guard>
     {live && a !== 'rec' && <div className="recbar" style={a === 'r' && b !== rec.id ? { bottom: 'calc(var(--tab) + var(--safe-b) + 108px)' } : undefined}><a href="#/rec"><Mic size={18} /><Clock /><span>{rec.interrupted ? 'マイク停止中' : rec.state === 'paused' ? '一時停止中' : '録音中'}</span></a></div>}
-    {wide && <Side at={a} id={b} live={live} />}
+    <BringHost />{wide && <Side at={a} id={b} live={live} />}
     {!wide && !(a === 'rec' && live) && <nav className="tabs" aria-label="メニュー"><div>
       <a href="#/" aria-current={cur(['', 'p', 'r', 'd', 'unfiled', 'marks'])}><FolderTree size={22} />テーマ</a><a href="#/refs" aria-current={cur(['refs', 'ref', 'file', 'review'])}><BookOpen size={22} />文献</a><a className="mic" href={a === 'p' && !live ? `#/rec?page=${b}` : '#/rec'} aria-label={live ? '録音画面へ' : '録音する'}><i><Mic size={25} /></i>録音</a><a href="#/graph" aria-current={cur(['graph'])}><Waypoints size={22} />つながり</a><a href="#/search" aria-current={cur(['search'])}><SearchI size={22} />検索</a>
     </div></nav>}

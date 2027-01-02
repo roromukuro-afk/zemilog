@@ -1,5 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import { Bookmark, Captions, Check, ChevronLeft, Download, FileText, FolderInput, GitBranch, ListTree, Merge, MessageCircle, MoreHorizontal, NotebookPen, Pause, Pencil, Play, Plus, RotateCcw, RotateCw, Scissors, Share2, Sparkles, Trash2, Users } from 'lucide-react'
+import { Bookmark, Captions, Check, ChevronLeft, Download, FileText, FolderInput, GitBranch, Headphones, ListTree, Merge, MessageCircle, MoreHorizontal, NotebookPen, Pause, Pencil, Play, Plus, RotateCcw, RotateCw, Scissors, Share2, Sparkles, Trash2, Users } from 'lucide-react'
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { partBlob } from '../db/bin'
 import { db, uid, type Mark, type Recording, type Speaker, type Utterance } from '../db/schema'
@@ -12,8 +12,11 @@ import { llmReady } from '../ai/llm'
 import { cancel, enqueue, glossary, learnVoice } from '../ai/transcribe'
 import { shareOrSave } from '../lib/files'
 import { extFor, joinParts } from '../lib/media'
+import { differ, earOf, likely } from '../lib/ears'
 import { applyRules, findSuspects, fmtDate, fmtDur, fmtSize, fmtTime, learnable, replacements, stripFillers, type Replacement, type Suspect } from '../lib/text'
 import { player } from '../rec/player'
+import { EarsSheet, useHearing } from './Bring'
+import { GrowTab } from './Grow'
 import { ClaudeSheet } from './Claude'
 import { MakeDoc } from './DocView'
 import { AddNodeSheet, addNode, NodeTree } from './Nodes'
@@ -25,12 +28,12 @@ import { TWO } from '../lib/device'
 import { Act, Busy, confirmDlg, errText, Field, go, mc, promptDlg, Sheet, Tabs, toast, undoToast, useTask } from './kit'
 
 const usePlayer = () => useSyncExternalStore(player.subscribe, player.getSnapshot)
-type Tab = 'text' | 'marks' | 'nodes' | 'docs'
+type Tab = 'text' | 'grow' | 'marks' | 'nodes' | 'docs'
 
 export function RecordingView({ id, query }: { id: string; query: URLSearchParams }) {
   const st = useSettings(), task = useTask()
   const [tab, setTab] = useState<Tab>((query.get('tab') as Tab) || 'text')
-  const [menu, setMenu] = useState(false), [move, setMove] = useState(false), [people, setPeople] = useState(false), [making, setMaking] = useState(false), [adding, setAdding] = useState(false), [subs, setSubs] = useState(false), two = useWide(TWO), [talk, setTalk] = useState(false)
+  const [menu, setMenu] = useState(false), [move, setMove] = useState(false), [people, setPeople] = useState(false), [making, setMaking] = useState(false), [adding, setAdding] = useState(false), [subs, setSubs] = useState(false), two = useWide(TWO), [talk, setTalk] = useState(false), [ears, setEars] = useState(false), now = useHearing()
   const rec = useLiveQuery(async () => (await db.recordings.get(id)) ?? null, [id])
   const utts = useLiveQuery(() => db.utterances.where('recordingId').equals(id).sortBy('start'), [id])
   const marks = useLiveQuery(() => db.marks.where('recordingId').equals(id).sortBy('t'), [id], [])
@@ -51,22 +54,23 @@ export function RecordingView({ id, query }: { id: string; query: URLSearchParam
   const exportAudio = () => { setMenu(false); void task.run('音声ファイルを作っています', async () => { const ps = await db.parts.where('recordingId').equals(id).sortBy('idx'); const src = (await Promise.all(ps.map(async (p) => ({ blob: await partBlob(p), offset: p.offset })))).filter((x): x is { blob: Blob; offset: number } => !!x.blob); const b = await joinParts(src); await shareOrSave(b, `${rec.title}.${extFor(b.type || ps[0].mime)}`) }) }
   const exportText = async () => { setMenu(false); await shareOrSave(new Blob([await transcriptMarkdown(rec, { fillers: st.hideFillers })], { type: 'text/plain' }), `${rec.title}.txt`) }
   const remove = async () => { setMenu(false); if (await confirmDlg(`「${rec.title}」を削除しますか？`, '音声、文字起こし、メモ、論点をごみ箱へ移します。30日間は元に戻せます。', '削除')) { player.stop(); if (busy) await cancel(id); undoToast('録音', await trashRecording(id)); go(rec.pageId ? `p/${rec.pageId}` : '', true) } }
-  const TABS: { id: Tab; label: string; n?: number }[] = [{ id: 'text', label: '文字起こし' }, { id: 'marks', label: 'メモ・しおり', n: marks.length }, { id: 'nodes', label: '論点', n: nodes.length }, { id: 'docs', label: '資料', n: docs.length }]
+  const TABS: { id: Tab; label: string; n?: number }[] = [{ id: 'text', label: '文字' }, { id: 'grow', label: '広げる' }, { id: 'nodes', label: '論点', n: nodes.length }, { id: 'marks', label: 'メモ', n: marks.length }, { id: 'docs', label: '資料', n: docs.length }]
   // 広い画面では文字起こしを出したまま、右にメモ・論点・資料を並べる
-  const side: Tab = tab !== 'text' ? tab : nodes.length || !marks.length ? 'nodes' : 'marks'
+  const side: Tab = tab !== 'text' ? tab : 'grow'
   const main = <>
           {rec.status === 'recording' && <p className="empty">録音中です。終わると文字起こしが始まります。<a className="btn" href="#/rec">録音画面へ</a></p>}
           {busy && <div className="note col" style={{ marginBottom: 14 }}><div className="row"><span className="grow">{rec.asr === 'queued' ? '文字起こしの順番を待っています' : rec.asrStage || '文字起こし中'}</span><span className="num">{Math.round((rec.asrProgress ?? 0) * 100)}%</span></div><div className="bar"><i style={{ width: `${(rec.asrProgress ?? 0) * 100}%` }} /></div><div className="row"><span className="tiny grow">この画面を開いたままにしてください。閉じても、次に開いたとき続きから再開します。</span><button className="btn sm" onClick={() => cancel(id)}>中止</button></div></div>}
           {rec.asr === 'error' && <div className="note warn col" style={{ marginBottom: 14 }}><span>{rec.asrError}</span><div className="row"><button className="btn sm" onClick={() => enqueue(id)}>もう一度</button><a className="btn sm" href="#/settings">設定を開く</a></div></div>}
           {rec.status === 'saved' && rec.asr === 'none' && !utts.length && <div className="empty"><p>まだ文字起こししていません。</p><button className="btn pri" onClick={() => enqueue(id)}>文字起こしを始める</button></div>}
           {!!utts.length && <><div className="hs" style={{ marginBottom: 12 }}>
-            <button className="chip" onClick={() => setPeople(true)}><Users size={16} />話者 {rec.speakers.length}人</button>
+            <button className="chip" onClick={() => setPeople(true)}><Users size={16} />話者 {rec.speakers.length}人</button><button className="chip" onClick={() => setEars(true)}><Headphones size={16} />{now?.id === id ? `聞き直し中 ${Math.round(now.p * 100)}%` : '聞き比べる'}</button>
             {ai && <button className="chip" disabled={!!task.busy} onClick={proof}><Sparkles size={16} />不自然な箇所を直す</button>}
             <button className="chip" disabled={!!task.busy} onClick={() => { pickTab('nodes'); if (!nodes.length) void organize() }}><ListTree size={16} />論点に整理</button><button className="chip" disabled={!!task.busy} onClick={network}><GitBranch size={16} />用語のつながり</button><button className="chip" onClick={() => setMaking(true)}><FileText size={16} />資料を作る</button>
           </div><Transcript rec={rec} utts={utts} marks={marks} focus={query.get('u') ?? (query.get('t') ? utts.findLast((u) => u.start <= Number(query.get('t')) + .5)?.id ?? null : null)} find={query.get('q') ?? ''} hideFillers={st.hideFillers} /></>}
           {rec.asr === 'done' && !utts.length && <p className="empty">話し声が見つかりませんでした。</p>}
         </>
   const pane = (t: Tab) => <>
+        {t === 'grow' && <GrowTab rec={rec} utts={utts} onTalk={() => setTalk(true)} />}
         {t === 'marks' && <MarksTab rec={rec} marks={marks} />}
         {t === 'nodes' && <>
           <div className="row wrap" style={{ marginBottom: 10 }}><button className="btn" disabled={!!task.busy || !utts.length} onClick={async () => { if (nodes.some((n) => n.origin !== 'manual') && !(await confirmDlg('整理し直しますか？', '自動で作った項目を作り直します。手で加えた項目と直した項目は残ります。', '整理し直す', false))) return; void organize() }}><ListTree size={18} />{nodes.length ? '整理し直す' : '論点に整理'}</button><button className="btn" onClick={() => setAdding(true)}><Plus size={18} />項目を足す</button></div>
@@ -82,12 +86,12 @@ export function RecordingView({ id, query }: { id: string; query: URLSearchParam
       <div className="pad" style={{ paddingBottom: 8 }}>
         {!!path.length && <nav className="crumb" aria-label="階層">{path.map((p, i) => <span key={p.id}>{i ? '/ ' : ''}<a href={`#/p/${p.id}`}>{p.title}</a></span>)}</nav>}
         <h1 style={{ overflowWrap: 'anywhere' }}>{rec.title}</h1>
-        <p className="tiny num">{fmtDate(rec.createdAt, true)}　{fmtDur(rec.duration)}{rec.recovered ? '　異常終了から復旧' : ''}</p>
+        <p className="tiny num">{fmtDate(rec.createdAt, true)}　{rec.source === 'text' ? '文字だけの記録' : fmtDur(rec.duration)}{rec.recovered ? '　異常終了から復旧' : ''}</p>
         {!!rec.gaps.length && <p className="note warn" style={{ marginTop: 8 }}>録音できていない区間: {rec.gaps.map((g) => `${fmtTime(g.start)}〜${fmtTime(g.end)}`).join('、')}（{rec.gaps[0].reason}）</p>}
       </div>
       {two ? <div className="two"><main className="pad">{main}</main><aside><Tabs cur={side} set={pickTab} tabs={TABS.slice(1)} /><div className="pad"><Busy t={task} />{pane(side)}</div></aside></div>
         : <><Tabs cur={tab} set={pickTab} tabs={TABS} /><main className="pad" style={{ paddingTop: 14 }}><Busy t={task} />{tab === 'text' ? main : pane(tab)}</main></>}
-      {rec.status === 'saved' && rec.duration > 0 && <PlayBar rec={rec} utts={utts} marks={marks} />}
+      {rec.status === 'saved' && rec.duration > 0 && rec.source !== 'text' && <PlayBar rec={rec} utts={utts} marks={marks} />}
       {menu && <Sheet title={rec.title} onClose={() => setMenu(false)}><div>
         <Act icon={<Pencil size={20} />} onClick={async () => { setMenu(false); const t = await promptDlg('題名を変える', '題名', rec.title); if (t) await db.recordings.update(id, { title: t }) }}>題名を変える</Act>
         <Act icon={<FolderInput size={20} />} onClick={() => { setMenu(false); setMove(true) }}>別のテーマへ移す</Act>
@@ -97,6 +101,7 @@ export function RecordingView({ id, query }: { id: string; query: URLSearchParam
       </div></Sheet>}
       {move && <PagePicker title="移動先のテーマ" pages={pages} none="未分類" onClose={() => setMove(false)} onPick={async (p) => { await moveRecording(id, p); setMove(false); toast('移動しました') }} />}
       {talk && <ClaudeSheet scope={{ recordingId: id }} name={rec.title} onClose={() => setTalk(false)} />}
+      {ears && <EarsSheet rec={rec} utts={utts} onClose={() => setEars(false)} />}
       {subs && <SubtitleSheet rec={rec} utts={utts} onClose={() => setSubs(false)} />}
       {people && <SpeakersSheet rec={rec} onClose={() => setPeople(false)} />}
       {making && <MakeDoc scope={{ recordingId: id }} onClose={() => setMaking(false)} />}
@@ -157,7 +162,9 @@ function Transcript({ rec, utts, marks, focus, find, hideFillers }: { rec: Recor
   const p = usePlayer(), [edit, setEdit] = useState<string | null>(null), [sel, setSel] = useState<Sel | null>(null), [who, setWho] = useState<Utterance | null>(null), [node, setNode] = useState<Utterance | null>(null), [learn, setLearn] = useState<Replacement[] | null>(null)
   const words = useLiveQuery(() => glossary(rec.pageId), [rec.pageId], [] as string[])
   const now = p.id === rec.id && p.t > 0 ? utts.findLast((u) => u.start <= p.t + .05)?.id : undefined
-  const sus = useMemo(() => new Map(utts.map((u) => [u.id, suspectsOf(u, words)])), [utts, words])
+  const [every, setEvery] = useState(false), full = useMemo(() => new Map(utts.map((u) => [u.id, suspectsOf(u, words)])), [utts, words]), all = useMemo(() => utts.map((u) => u.text).join('\n'), [utts])
+  // 弱い聞き取りとの食い違いは、確かそうなものだけを先に見せる
+  const sus = useMemo(() => (every ? full : new Map(utts.map((u) => [u.id, full.get(u.id)!.filter((s) => likely(s, earOf(u, rec.asrEngine), u.alts ?? [], words, all))]))), [every, full, words, all, rec.asrEngine]), more = useMemo(() => utts.reduce((n, u) => n + full.get(u.id)!.length, 0), [full])
   const count = useMemo(() => [...sus.values()].reduce((s, x) => s + x.length, 0), [sus])
   useEffect(() => { const el = focus && document.getElementById(`u-${focus}`); if (el) el.scrollIntoView({ block: 'center' }) }, [focus, utts.length > 0])
   useEffect(() => { if (!p.playing || edit || !now) return; const el = document.getElementById(`u-${now}`), r = el?.getBoundingClientRect(); if (r && (r.top > innerHeight - 230 || r.bottom < 100) && r.top < innerHeight * 2 && r.bottom > -innerHeight) el!.scrollIntoView({ block: 'center', behavior: 'smooth' }) }, [now])
@@ -183,9 +190,10 @@ function Transcript({ rec, utts, marks, focus, find, hideFillers }: { rec: Recor
   for (; k < marks.length; k++) items.push(<MarkInline key={marks[k].id} m={marks[k]} play={play} />)
   return <>
     {!!count && <div className="row sub" style={{ marginBottom: 10 }}><span className="grow">不自然かもしれない箇所 <b className="num">{count}</b></span><button className="btn sm" onClick={() => step(-1)}>前へ</button><button className="btn sm" onClick={() => step(1)}>次へ</button></div>}
+    {(every || more > count) && <button className="btn sm" style={{ marginBottom: 12 }} onClick={() => setEvery(!every)}>{every ? '確かそうなものだけにする' : `聞き取りの食い違いをすべて見る（${more}）`}</button>}
     {items}
     {sel && <FixSheet rec={rec} sel={sel} onClose={() => setSel(null)} play={play} edit={() => { setEdit(sel.u.id); setSel(null) }} apply={async (right) => { const { u, s } = sel; setSel(null); const wrong = u.text.slice(s.start, s.end), text = u.text.slice(0, s.start) + right + u.text.slice(s.end); const reps = replacements(u.text, text); await db.utterances.update(u.id, { text, edited: true, low: shiftLow(u, [{ wrong, right, at: s.start }], text), fixes: u.fixes?.filter((f) => f.at !== s.start).map((f) => (f.at > s.start ? { ...f, at: f.at + right.length - wrong.length } : f)) }); const good = (reps.some(learnable) ? reps : [{ wrong, right, at: s.start }]).filter(learnable); if (s.kind !== 'repeat' && good.length) setLearn(good) }}
-      ignore={async () => { const { u, s } = sel; setSel(null); await db.utterances.update(u.id, { low: s.kind === 'low' ? u.low.filter(([a, b]) => b <= s.start || a >= s.end) : u.low, fixes: u.fixes?.filter((f) => f.at !== s.start), ...(s.kind === 'term' || s.kind === 'repeat' ? { ok: [...(u.ok ?? []), u.text.slice(s.start, s.end)] } : {}) }) }} />}
+      ignore={async () => { const { u, s } = sel; setSel(null); await db.utterances.update(u.id, { low: s.kind === 'low' ? u.low.filter(([a, b]) => b <= s.start || a >= s.end) : u.low, fixes: u.fixes?.filter((f) => f.at !== s.start), ...(s.kind === 'term' || s.kind === 'repeat' || s.kind === 'ear' ? { ok: [...(u.ok ?? []), u.text.slice(s.start, s.end)] } : {}) }) }} />}
     {who && <WhoSheet rec={rec} u={who} onClose={() => setWho(null)} />}
     {node && <AddNodeSheet rec={rec} text={node.text} uttId={node.id} spk={node.spk} onClose={() => setNode(null)} />}
     {learn && <LearnSheet rec={rec} reps={learn} onClose={() => setLearn(null)} />}
@@ -193,8 +201,10 @@ function Transcript({ rec, utts, marks, focus, find, hideFillers }: { rec: Recor
 }
 function suspectsOf(u: Utterance, words: string[]): Suspect[] {
   const ai: Suspect[] = (u.fixes ?? []).filter((f) => u.text.startsWith(f.wrong, f.at)).map((f) => ({ start: f.at, end: f.at + f.wrong.length, kind: 'ai', right: f.right, reason: f.reason }))
-  const ok = u.ok ?? []
-  return [...ai, ...findSuspects(u.text, u.low, words).filter((s) => !ai.some((a) => s.start < a.end && s.end > a.start) && !ok.includes(u.text.slice(s.start, s.end)))].sort((a, b) => a.start - b.start)
+  const ok = u.ok ?? [], alts = (u.alts ?? []).filter((a) => a.text), ear = u.edited ? [] : differ(u.text, alts)
+  // 別の聞き取りでも同じだった所は、自信の低さだけでは指摘しない
+  const own = findSuspects(u.text, u.low, words).filter((s) => !(s.kind === 'low' && alts.length) && !ear.some((e) => s.start < e.end && s.end > e.start && s.kind !== 'term')), rest = [...own, ...ear.filter((e) => !own.some((s) => e.start < s.end && e.end > s.start))]
+  return [...ai, ...rest.filter((s) => !ai.some((a) => s.start < a.end && s.end > a.start) && !ok.includes(u.text.slice(s.start, s.end)))].sort((a, b) => a.start - b.start)
 }
 function shiftLow(u: Utterance, reps: Replacement[], text: string): [number, number][] {
   return u.low.filter(([a, b]) => !reps.some((r) => a < r.at + r.wrong.length && b > r.at)).map(([a, b]) => { const d = reps.filter((r) => r.at + r.wrong.length <= a).reduce((s, r) => s + r.right.length - r.wrong.length, 0); return [a + d, b + d] as [number, number] }).filter(([a, b]) => a >= 0 && b <= text.length)

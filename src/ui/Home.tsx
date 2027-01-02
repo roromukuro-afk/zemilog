@@ -1,11 +1,12 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import { Bookmark, ChevronDown, ChevronRight, FileText, Mic, Plus, Settings as Gear, Share, SquarePlus } from 'lucide-react'
+import { Bookmark, ChevronDown, ChevronRight, FileText, Mic, Plus, Settings as Gear, Share, SquarePlus, Upload } from 'lucide-react'
 import { useState } from 'react'
 import { db, type Page, type Recording } from '../db/schema'
 import { addPage, childrenOf, subtree } from '../db/ops'
 import { fmtDate, fmtDur } from '../lib/text'
 import { isIOS, isStandalone, WIDE } from '../lib/device'
 import { SpaceButton } from './Spaces'
+import { openBring } from './Bring'
 import { SyncCard } from './Sync'
 import { useWide } from './wide'
 import { BackupCard } from './Backup'
@@ -42,7 +43,7 @@ export function Tree({ pages, recs, parent, depth = 0, current }: { pages: Page[
 }
 export const RecItem = ({ r, sub }: { r: Recording; sub?: string }) => (
   <a className="item" href={`#/r/${r.id}`}><Mic size={20} color={r.status === 'recording' ? 'var(--rec)' : 'var(--sub)'} />
-    <span className="grow"><span className="n">{r.title}</span><br /><span className="tiny num">{fmtDate(r.createdAt)}　{fmtDur(r.duration)}{sub ? `　${sub}` : ''}　{asrLabel(r)}</span></span></a>
+    <span className="grow"><span className="n">{r.title}</span><br /><span className="tiny num">{fmtDate(r.createdAt)}　{r.source === 'text' ? '文字だけ' : fmtDur(r.duration)}{sub ? `　${sub}` : ''}　{asrLabel(r)}</span></span></a>
 )
 export const asrLabel = (r: Recording) => r.status === 'recording' ? '録音中' : ({ none: '未文字起こし', queued: '文字起こし待ち', running: `文字起こし中 ${Math.round((r.asrProgress ?? 0) * 100)}%`, done: '', error: '文字起こし失敗' })[r.asr]
 
@@ -76,8 +77,9 @@ export function Home() {
             ) })}
           </section>
         )}
+        {!recent.length && <section className="note col"><b>録音済みの音声や、ほかのアプリの文字起こしから始める</b><button className="btn" style={{ justifySelf: 'start' }} onClick={() => openBring()}><Upload size={17} />取り込む</button></section>}
         {!!d.marks && <a className="item" style={{ marginBottom: -20 }} href="#/marks"><Bookmark size={20} color="var(--sub)" /><span className="grow n">しおり・メモを見返す</span><span className="tiny num">{d.marks}件</span></a>}
-        {!!recent.length && <section><h2>最近の録音</h2>{recent.map((r) => <RecItem key={r.id} r={r} sub={d.pages.find((p) => p.id === r.pageId)?.title} />)}</section>}
+        {!!recent.length && <section><div className="row" style={{ minHeight: 48 }}><h2 className="grow">最近の録音</h2><button className="btn sm" onClick={() => openBring()}><Upload size={16} />取り込む</button></div>{recent.map((r) => <RecItem key={r.id} r={r} sub={d.pages.find((p) => p.id === r.pageId)?.title} />)}</section>}
       </main>
     </div>
   )

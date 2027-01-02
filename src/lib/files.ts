@@ -46,6 +46,8 @@ export function headline(items: { str?: string; height?: number; hasEOL?: boolea
 }
 /** PDFの作成者欄には、利用者名やソフトの内部の値が入っていることがある */
 export const goodAuthor = (a: string) => { const t = a.replace(/\s+/g, ' ').trim(); return t.length < 2 || t.length > 300 || /0x[0-9a-f]{4}|^(?:array|hash|object|null|undefined|unknown|anonymous|user|owner|admin(?:istrator)?|root|author|microsoft.*|adobe.*|.*(?:\\|@).*|[\w.-]*\d{3,}[\w.-]*)$/i.test(t) ? '' : t }
+/** Word の本文を、段落ごとに1行で取り出す */
+export async function docxText(blob: Blob): Promise<string> { const d = new DOMParser().parseFromString(await docxHtml(blob), 'text/html'); return [...d.querySelectorAll('p, h1, h2, h3, h4, li, td')].map((e) => (e.textContent ?? '').replace(/\s+/g, ' ').trim()).filter(Boolean).join('\n') }
 export async function docxHtml(blob: Blob): Promise<string> {
   const [{ default: mammoth }, { default: DOMPurify }] = await Promise.all([import('mammoth'), import('dompurify')])
   return DOMPurify.sanitize((await mammoth.convertToHtml({ arrayBuffer: await blob.arrayBuffer() })).value)

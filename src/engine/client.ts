@@ -56,3 +56,8 @@ export async function embedClips(clips: Float32Array[], signal?: AbortSignal): P
   await ensure()
   return call<Float32Array[]>({ op: 'embed', clips }, clips.map((c) => c.buffer), undefined, signal)
 }
+/** すでに分けてある発言の区間だけを、もう一度聞く */
+export async function listen(pcm: Float32Array, ranges: [number, number][], ear: 'sense' | 'haas', o: { onProgress?: (p: number) => void; signal?: AbortSignal } = {}): Promise<string[]> {
+  await ensure()
+  return call<string[]>({ op: 'listen', pcm, ranges, ear }, [pcm.buffer], (p) => o.onProgress?.(p), o.signal)
+}

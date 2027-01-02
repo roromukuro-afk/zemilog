@@ -16,6 +16,8 @@ export interface Settings {
   syncBase: string
   hideFillers: boolean
   learnVoices: boolean
+  /** パソコンで、届いた録音を高精度に聞き直す */
+  relisten: boolean
   theme: 'auto' | 'light' | 'dark'
   consentNote: boolean
   /** open=画面をつけたまま録る / off=画面を消して録る */
@@ -30,13 +32,13 @@ export const DEFAULTS: Settings = {
   geminiKey: '', claudeKey: '',
   geminiAsrModel: 'gemini-transcribe-1', geminiModel: 'gemini-flash-latest', claudeModel: 'claude-opus-5-6',
   micMode: 'room', bitrate: 48000, modelBase: 'https://huggingface.co', syncBase: 'https://br-billowing-sound-bss1i010-sync.compute.c-7.ap-southeast-1.aws.neon.tech',
-  hideFillers: false, learnVoices: true, theme: 'auto', consentNote: true,
+  hideFillers: false, learnVoices: true, relisten: true, theme: 'auto', consentNote: true,
   recMode: 'open', bgTest: null, autoDim: true, notifyStop: false,
 }
 /** 書き出しに含めない項目（APIキー） */
 export const SECRET_KEYS = ['geminiKey', 'claudeKey']
 /** 端末ごとの値。別の端末へは持ち込まない */
-export const DEVICE_KEYS = ['recMode', 'bgTest', 'notifyStop', 'syncOwner', 'syncDevice', 'syncSkip', 'syncPeers']
+export const DEVICE_KEYS = ['recMode', 'bgTest', 'notifyStop', 'syncOwner', 'syncDevice', 'syncSkip', 'syncPeers', 'relisten']
 
 /** ワークスペースごとに変えられる設定。ほかはすべて共通 */
 export const OWN_KEYS: (keyof Settings)[] = ['engine', 'llm', 'autoTranscribe', 'learnVoices']
