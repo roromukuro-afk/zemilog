@@ -24,7 +24,7 @@ it('以前の版の設定を引き継ぎ、共通の設定は共通の置き場�
   await db.settings.bulkPut([{ key: 'theme', value: 'dark' }, { key: 'claudeKey', value: 'C' }, { key: 'engine', value: 'gemini' }]); expect(await getSettings()).toMatchObject({ theme: 'dark', claudeKey: 'C', engine: 'gemini' }); await shareSettings(); expect((await shared.settings.toArray()).map((r) => r.key).sort()).toEqual(['claudeKey', 'theme']); await setSetting('theme', 'light'); expect((await getSettings()).theme).toBe('light'); await shareSettings(); expect((await getSettings()).theme).toBe('light')
 })
 it('削除は30日間取り消せ、最初のものは消せない。一覧が失われても中身を拾い直す', async () => {
-  const a = await createSpace({ name: '個人研究', color: 3 }); await editSpace(a.id, { name: '博論' }); await dropSpace(a.id); expect((await listSpaces()).map((s) => s.id)).toEqual([MAIN]); await reviveSpace(a.id); expect((await listSpaces()).map((s) => s.name)).toContain('博論'); await expect(dropSpace(MAIN)).rejects.toThrow('最初の')
+  const a = await createSpace({ name: '個人研究', color: 3 }); await editSpace(a.id, { name: '博論' }); await dropSpace(a.id); expect((await listSpaces()).map((s) => s.id)).toEqual([MAIN]); await reviveSpace(a.id); expect((await listSpaces()).map((s) => s.name)).toContain('博論'); await dropSpace(MAIN); await expect(dropSpace(a.id)).rejects.toThrow('最後の1つ'); await reviveSpace(MAIN)
   await shared.spaces.clear(); await recoverSpaces((id) => within(id, async (d) => (await d.settings.get('spaceInfo'))?.value as { name: string })); expect((await listSpaces()).find((s) => s.id === a.id)).toMatchObject({ name: '博論' }); await eraseSpace(a.id); expect((await indexedDB.databases()).some((x) => x.name === dbName(a.id))).toBe(false)
 })
 it('テーマを録音・文献・論点・用語ごと移す。ほかでも使う文献と用語は元にも残す', async () => {

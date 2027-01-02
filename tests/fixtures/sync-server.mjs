@@ -21,6 +21,8 @@ export async function startSync(port, { open = false } = {}) {
   const { default: handler } = await import('../../server/sync.mjs')
   const front = http.createServer(async (q, r) => {
     if (calls.down) return q.destroy()
+    // 何度も試験するとたまるので、古いものから片づける（本番と同じ上限に達しないように）
+    if (open && q.method === 'POST' && /^\/s\/\w+$/.test(q.url)) await pg.exec('delete from spaces where id in (select id from spaces order by created_at desc offset 35)')
     const b = await body(q), x = await handler.fetch(new Request(`http://x${q.url}`, { method: q.method, headers: q.headers, body: b.length ? b : undefined }))
     r.writeHead(x.status, Object.fromEntries(x.headers)); r.end(Buffer.from(await x.arrayBuffer()))
   })

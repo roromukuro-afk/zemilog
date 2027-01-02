@@ -20,7 +20,7 @@ export const readLog = async (d: ZemiDB = db): Promise<Log | null> => ((await d.
 /** まだ書き出していない録音とファイル */
 export async function pending(d: ZemiDB = db) {
   const log = await readLog(d), done = new Set(log?.ids)
-  if ((await d.common.where('id').startsWith('dev:').count()) > 1) for (const id of (await d.cloud.toCollection().primaryKeys()) as Id[]) done.add(id)
+  if ((((await shared.settings.get('syncPeers'))?.value as number | undefined) ?? 0) > 1) for (const id of (await d.cloud.toCollection().primaryKeys()) as Id[]) done.add(id)
   const live = new Set((await d.recordings.where('status').equals('saved').primaryKeys()) as Id[])
   const held = new Set(((await d.bin.toCollection().primaryKeys()) as unknown as [Id, number][]).map(([id]) => id)), here = (x: { id: Id; blob?: Blob }) => !!x.blob || held.has(x.id)
   const parts = (await d.parts.toArray()).filter((p) => !done.has(p.id) && live.has(p.recordingId) && here(p)), files = (await d.files.toArray()).filter((f) => !done.has(f.id) && here(f))

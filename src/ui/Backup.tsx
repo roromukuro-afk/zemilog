@@ -10,6 +10,7 @@ import { deliver } from '../lib/files'
 import { fmtDate, fmtSize } from '../lib/text'
 import { Busy, chooseDlg, Sheet, Switch, toast, useTask } from './kit'
 import { switchSpace, useSpaces } from './Spaces'
+import { useSyncPrompt } from './Sync'
 
 type Task = ReturnType<typeof useTask>
 type Options = BackupOptions & { /** 新しい分だけ */ fresh?: boolean; /** ほかのワークスペースも */ every?: boolean }
@@ -41,10 +42,10 @@ export const runImport = (t: Task, fs: File[]) => t.run('読み込んでいま�
 const SNOOZE = `zemilog-backup-later:${spaceId}`
 /** 録音が増えたままになっていれば、ホームで知らせる */
 export function BackupCard() {
-  const p = useLiveQuery(() => pending()), t = useTask(), [hide, setHide] = useState(() => { try { return Number(localStorage.getItem(SNOOZE) ?? 0) > Date.now() } catch { return false } }), spaces = useSpaces(), [away, setAway] = useState(0)
+  const p = useLiveQuery(() => pending()), t = useTask(), [hide, setHide] = useState(() => { try { return Number(localStorage.getItem(SNOOZE) ?? 0) > Date.now() } catch { return false } }), spaces = useSpaces(), [away, setAway] = useState(0), quiet = useSyncPrompt()
   useEffect(() => { let on = true; if (spaces.length > 1) void statsOf().then((x) => { if (on) setAway(Object.entries(x).reduce((n, [id, s]) => n + (id === spaceId ? 0 : s.waiting), 0)) }); return () => { on = false } }, [spaces.length, t.busy])
   if (t.busy) return <Busy t={t} />
-  if (!p || hide || !(p.recordings + away)) return null
+  if (!p || hide || quiet || !(p.recordings + away)) return null
   const later = () => { setHide(true); try { localStorage.setItem(SNOOZE, String(Date.now() + 20 * 3600_000)) } catch { /* 次に開いたときにまた出す */ } }
   return <section className="note col" aria-label="バックアップのお知らせ"><div className="row" style={{ alignItems: 'flex-start' }}><span className="grow"><b>バックアップしていない録音が{p.recordings + away}件あります</b><br /><span className="sub">録音はこの端末の中だけにあります。{p.at ? `前回は${fmtDate(p.at)}。` : p.recordings ? 'まだ一度も書き出していません。' : ''}{!!away && `ほかのワークスペースの${away}件を含みます。`}</span></span><button className="ib" style={{ margin: '-8px -10px 0 0' }} aria-label="あとで" onClick={later}><X size={19} /></button></div>
     <button className="btn pri" onClick={() => runBackup(t, { audio: true, files: true, voices: true, fresh: true, every: !!away })}><Download size={18} />新しい分をバックアップ{!away && `（${fmtSize(p.size)}）`}</button></section>

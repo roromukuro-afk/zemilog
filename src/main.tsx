@@ -18,6 +18,7 @@ if (isDesk) addEventListener('mouseover', (e) => { const b = (e.target as Elemen
 
 async function boot() {
   await tendSpaces().catch((e) => console.warn(e))
+  try { const say = sessionStorage.getItem('zemi-say'); if (say) { sessionStorage.removeItem('zemi-say'); toast(say, undefined, 7000) } } catch { /* 知らせを出せない環境 */ }
   const n = await recoverInterrupted()
   if (n) toast(`前回途中で終わった録音${n}件を復旧しました`, undefined, 6000)
   await takeShared()

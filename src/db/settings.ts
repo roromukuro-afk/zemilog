@@ -36,7 +36,7 @@ export const DEFAULTS: Settings = {
 /** 書き出しに含めない項目（APIキー） */
 export const SECRET_KEYS = ['geminiKey', 'claudeKey']
 /** 端末ごとの値。別の端末へは持ち込まない */
-export const DEVICE_KEYS = ['recMode', 'bgTest', 'notifyStop', 'syncOwner', 'syncDevice']
+export const DEVICE_KEYS = ['recMode', 'bgTest', 'notifyStop', 'syncOwner', 'syncDevice', 'syncSkip', 'syncPeers']
 
 /** ワークスペースごとに変えられる設定。ほかはすべて共通 */
 export const OWN_KEYS: (keyof Settings)[] = ['engine', 'llm', 'autoTranscribe', 'learnVoices']

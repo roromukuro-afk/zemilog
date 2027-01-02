@@ -44,6 +44,7 @@ export function Settings() {
     <div className="app"><Head title="設定" to="" />
       <main className="pad col" style={{ gap: 34 }}>
         <Busy t={t} />{dl !== null && <div className="bar"><i style={{ width: `${dl * 100}%` }} /></div>}
+        <section><h2>同期</h2><Link href="#/settings/sync" label="端末とワークスペースの同期" n={label || '始めていません'} /></section>
         {spaces.length > 1 && <p className="tiny">「文字起こしの方法」「録音後すぐに文字起こし」「どのAIを使うか」「声を覚える」は、ワークスペースごとに変えられます。AIのキーなど、ほかの設定は全体で共通です。</p>}
         <section className="col"><h2>文字起こしの方法</h2>
           <div className="chips"><button className="chip" aria-pressed={s.engine === 'local'} onClick={() => set('engine', 'local')}>端末内で処理</button><button className="chip" aria-pressed={s.engine === 'gemini'} onClick={() => set('engine', 'gemini')}>Gemini を使う</button></div>
@@ -63,13 +64,12 @@ export function Settings() {
           {(s.llm === 'gemini' || s.llm === 'claude') && <p className="tiny">APIキーはこの端末のブラウザーにだけ保存され、バックアップには含まれません。利用料は各社からキーの持ち主に請求されます。</p>}
         </section>
         <section><h2>学習</h2><Link href="#/settings/rules" label="覚えた修正" n={`${counts?.rules ?? 0}件`} /><Link href="#/settings/terms" label="用語集" n={`${counts?.terms ?? 0}語`} /><Link href="#/settings/members" label="参加者と声" n={`${counts?.members ?? 0}人`} />
-          <Row label="名前を付けた話者の声を覚える" sub="声の特徴は端末内だけに保存します"><Switch label="名前を付けた話者の声を覚える" on={s.learnVoices} set={(v) => set('learnVoices', v)} /></Row></section>
+          <Row label="名前を付けた話者の声を覚える" sub="声の特徴は、自分の端末どうしでだけ共有します"><Switch label="名前を付けた話者の声を覚える" on={s.learnVoices} set={(v) => set('learnVoices', v)} /></Row></section>
         <section className="col"><h2>録音と表示</h2><div className="f"><span>マイクの使い方</span><div className="chips"><button className="chip" aria-pressed={s.micMode === 'room'} onClick={() => set('micMode', 'room')}>机に置いて全員の声</button><button className="chip" aria-pressed={s.micMode === 'near'} onClick={() => set('micMode', 'near')}>近くの声・騒がしい場所</button></div></div>
           <div className="f"><span>音質</span><div className="chips">{[[32000, '節約'], [48000, '標準'], [96000, '高音質']].map(([b, l]) => <button key={b} className="chip" aria-pressed={s.bitrate === b} onClick={() => set('bitrate', b as number)}>{l}（1時間 約{Math.round(((b as number) / 8) * 3600 / 1e6)}MB）</button>)}</div></div>
           <Row label="「えーと」「あのー」を隠す" sub="元の文字は残ります"><Switch label="えーと、あのーを隠す" on={s.hideFillers} set={(v) => set('hideFillers', v)} /></Row>
           <div className="f"><span>画面の明るさ</span><div className="chips">{([['auto', '端末に合わせる'], ['light', '明るい'], ['dark', '暗い']] as const).map(([k, l]) => <button key={k} className="chip" aria-pressed={s.theme === k} onClick={() => set('theme', k)}>{l}</button>)}</div></div></section>
-        <section className="col"><h2>データ</h2><p className="sub">同期を使わないかぎり、録音も文献もこの端末のブラウザーだけに保存されます。機種変更や故障に備えて、録音が増えたらホームでお知らせするので、書き出してください。読み込むときは、これまでのファイルをまとめて選べます。</p>
-          <Link href="#/settings/sync" label="同期（スマホとパソコンの両方で使う）" n={label || 'オフ'} />
+        <section className="col"><h2>バックアップ</h2><p className="sub">同期していれば、つないだ端末のどれかが残っているかぎり中身は失われません。念のための控えや、同期を使わないときのために、ファイルに書き出せます。読み込むときは、これまでのファイルをまとめて選べます。</p>
           <details><summary className="sub" style={{ minHeight: 40 }}>同期を使わずに、ファイルで受け渡す</summary><ol className="steps" style={{ lineHeight: 1.75 }}><li>片方で「書き出す」を押し、Google ドライブや iCloud Drive など、両方から開ける場所に保存します。ワークスペースを分けている場合は「すべてのワークスペース」を選べます。</li><li>もう片方で「読み込む」を押して、そのファイルを選びます（パソコンなら画面に落とすだけ）。</li><li>直したら、同じことを逆向きに行います。</li></ol><p className="tiny">自動では同期しません。両方で直した場合は、発言やメモの1件ごとに新しいほうが残ります。片方で録音・テーマ・文献を丸ごと消しても、もう片方に残っていれば読み込んだときに戻ります。AIのキーと音声モデルは、端末ごとに設定してください。</p></details>
           {use && <Row label="使用量" sub={use.persisted ? '自動削除から保護されています' : 'ブラウザーが自動で削除する可能性があります'}><span className="num">{fmtSize(use.usage ?? 0)}</span>{!use.persisted && <button className="btn sm" onClick={async () => { const ok = await navigator.storage.persist(); refresh(); toast(ok ? '保護しました' : 'ホーム画面に追加すると保護されます', undefined, 5000) }}>保護する</button>}</Row>}
           <div className="row"><button className="btn grow" disabled={!!t.busy} onClick={() => setExp(true)}><Download size={18} />書き出す</button><button className="btn grow" disabled={!!t.busy} onClick={() => file.current?.click()}><Upload size={18} />読み込む</button></div>

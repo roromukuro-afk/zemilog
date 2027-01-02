@@ -203,43 +203,40 @@ export async function syncOnce(d: ZemiDB, o: { blobs?: boolean } = {}): Promise<
   })
 }
 const forget = async (d: ZemiDB) => { await d.sync.clear(); await d.known.clear(); await d.cloud.clear(); await d.common.clear(); await d.outbox.clear() }
-const mineOf = async (key: 'syncOwner' | 'syncDevice') => { const r = await shared.settings.get(key); if (r) return r.value as string; const value = newKey(); await shared.settings.put({ key, value }); return value }
+export const mineOf = async (key: 'syncOwner' | 'syncDevice') => { const r = await shared.settings.get(key); if (r) return r.value as string; const value = newKey(); await shared.settings.put({ key, value }); return value }
 
-async function begin(d: ZemiDB, c: Omit<Config, 'id' | 'since'>, info: { name: string; color: number }) {
+const myself = async () => ({ id: `dev:${(await mineOf('syncDevice')).slice(0, 12)}`, name: deviceName(), at: Date.now() })
+async function begin(d: ZemiDB, c: Omit<Config, 'id' | 'since'>, info: { name: string; color: number } | null) {
   // 以前の版で行の中に保存した音声は、先に取り出しておく
   for (const t of ['parts', 'files'] as const) for (const r of (await d.table(t).toArray()) as Row[]) if (r.blob) { await putBin(r.id, r.blob as Blob, d); await d.table(t).where('id').equals(r.id).modify((v: Row) => { delete v.blob }) }
   await forget(d)
-  await d.common.bulkPut([{ id: 'space', ...info }, { id: `dev:${(await mineOf('syncDevice')).slice(0, 12)}`, name: deviceName(), at: Date.now() }])
+  if (info) await d.common.put({ id: 'space', name: info.name, color: info.color })
   for (const t of SYNCED) { const keys = (await d.table(t).toCollection().primaryKeys()) as string[], at = Date.now(); for (let i = 0; i < keys.length; i += 5000) await d.outbox.bulkPut(keys.slice(i, i + 5000).map((k) => ({ key: `${t}:${k}`, at, n: Math.random() }))) }
   await d.sync.bulkPut([{ id: 'config', since: Date.now(), ...c }, { id: 'state', cursor: 0, head: '', at: 0 }])
 }
-/** このワークスペースの同期を始める */
-export async function enable(d: ZemiDB, o: { audio: boolean; ahead: boolean; name: string; color: number }) {
+/** このワークスペースの置き場所を新しく作り、同期を始める */
+export async function enable(d: ZemiDB, o: { audio: boolean; ahead: boolean; name: string; color: number }): Promise<{ key: string; cloud: string }> {
   const key = newKey(), k = await keysOf(key)
   await api((await getSettings()).syncBase, k).create(await mineOf('syncOwner'))
   await begin(d, { key, audio: o.audio, ahead: o.ahead }, o)
+  return { key, cloud: k.space }
 }
-export interface Invite { key: string; audio: boolean; name: string; color: number }
-/** コードで受け取ったワークスペースを、このデータベースにつなぐ。すでに中身があれば重ね合わせる */
-export async function join(d: ZemiDB, v: Invite, ahead: boolean) { await api((await getSettings()).syncBase, await keysOf(v.key)).head(); await begin(d, { key: v.key, audio: v.audio, ahead }, v) }
-export async function stop(d: ZemiDB, erase: boolean) {
-  await lock(d.name, async () => { const x = await open(d); if (x && erase) await x.api.erase() })
-  if (!erase) { await d.common.delete(`dev:${(await mineOf('syncDevice')).slice(0, 12)}`); await syncOnce(d, { blobs: false }).catch(() => {}) }
-  await lock(d.name, () => forget(d))
-}
+/** すでにある置き場所につなぐ。手元に中身があれば重ね合わせる */
+export async function join(d: ZemiDB, v: { key: string; audio: boolean }, ahead: boolean) { await api((await getSettings()).syncBase, await keysOf(v.key)).head(); await begin(d, { key: v.key, audio: v.audio, ahead }, null) }
+export async function stop(d: ZemiDB, erase: boolean) { await lock(d.name, async () => { const x = await open(d); if (x && erase) await x.api.erase().catch((e) => { if (!(e instanceof SyncError && e.status === 401)) throw e }); await forget(d) }) }
+/** ワークスペースの一覧の同期。つながっている端末も、ここに並べる */
+export async function beginList(d: ZemiDB, key: string, audio: boolean) { await forget(d); await d.common.put(await myself()); await d.sync.bulkPut([{ id: 'config', key, audio, ahead: false, since: Date.now() }, { id: 'state', cursor: 0, head: '', at: 0 }]) }
+export async function leaveList(d: ZemiDB) { await d.common.delete((await myself()).id); await syncOnce(d).catch(() => {}); await lock(d.name, () => forget(d)) }
 export async function setSync(d: ZemiDB, p: Partial<Pick<Config, 'audio' | 'ahead'>>) { const c = await configOf(d); if (c) await d.sync.put({ ...c, ...p }) }
 
 /** 別の端末に渡すコードを作る。10分間、一度だけ使える */
-export async function invite(list: { d: ZemiDB; name: string; color: number }[]): Promise<string> {
-  const code = newCode(), k = await codeKeys(code), x = (await open(list[0].d))!, spaces: Invite[] = []
-  for (const s of list) { const c = await configOf(s.d); if (c) spaces.push({ key: c.key, audio: c.audio, name: s.name, color: s.color }) }
-  await x.api.offer(k.id, await sealJson(k.enc, { owner: await mineOf('syncOwner'), spaces }, k.id))
+export async function invite(d: ZemiDB, owner: string, first: string): Promise<string> {
+  const code = newCode(), k = await codeKeys(code), x = (await open(d))!
+  await x.api.offer(k.id, await sealJson(k.enc, { owner, first }, k.id))
   return code
 }
-export async function accept(code: string): Promise<Invite[]> {
+export async function accept(code: string): Promise<{ owner: string; first: string }> {
   if (!readCode(code)) throw new Error('コードは12文字です。もう一度確かめてください')
   const k = await codeKeys(code), data = await claim((await getSettings()).syncBase, k.id).catch((e) => { throw e instanceof SyncError && e.status === 404 ? new Error('このコードは使えません。10分を過ぎたか、すでに使われています。もう一度コードを出してください') : e })
-  const r = await unsealJson<{ owner: string; spaces: Invite[] }>(k.enc, data, k.id)
-  await shared.settings.put({ key: 'syncOwner', value: r.owner })
-  return r.spaces
+  return unsealJson(k.enc, data, k.id)
 }

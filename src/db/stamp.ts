@@ -5,7 +5,7 @@
  */
 import type { Dexie, Transaction } from 'dexie'
 
-export const STAMPED = ['pages', 'recordings', 'parts', 'files', 'mentions', 'utterances', 'marks', 'refs', 'nodes', 'concepts', 'edges', 'rules', 'terms', 'members', 'docs', 'highlights', 'evolutions', 'reviews'] as const
+export const STAMPED = ['pages', 'recordings', 'parts', 'files', 'mentions', 'common', 'utterances', 'marks', 'refs', 'nodes', 'concepts', 'edges', 'rules', 'terms', 'members', 'docs', 'highlights', 'evolutions', 'reviews'] as const
 /** 消したことを伝える表。録音やテーマなど大きなものは含めず、古いバックアップから取り戻せるようにしておく */
 export const TOMBED = new Set<string>(['utterances', 'marks', 'nodes', 'concepts', 'edges', 'highlights'])
 export interface Tomb { id: string; at: number }

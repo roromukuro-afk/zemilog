@@ -5,7 +5,7 @@ import { pending } from './backup'
 import { dropBin, ensureBin } from './bin'
 import { db, uid, ZemiDB, type Concept, type Id, type Part, type Ref } from './schema'
 import { OWN_KEYS, shareSettings } from './settings'
-import { dbName, getSpace, INFO, listSpaces, MAIN, recoverSpaces, remember, shared, SPACE_DAYS, spaceId, type Space } from './spaces'
+import { dbName, firstSpace, getSpace, INFO, listSpaces, MAIN, recoverSpaces, remember, shared, spaceId, type Space } from './spaces'
 import { quietly } from './stamp'
 
 /** 別のワークスペースを開いて用事を済ませ、閉じる。今開いているものなら、そのまま使う */
@@ -30,19 +30,18 @@ export async function createSpace(p: { name: string; color: number; id?: string;
 }
 export async function editSpace(id: string, p: Partial<Pick<Space, 'name' | 'color'>>) { const s = { ...(await getSpace(id))!, ...p }; await shared.spaces.put(s); await sign(s); await within(id, (d) => d.common.update('space', { name: s.name, color: s.color })) }
 /** すぐには消さず、30日間は元に戻せる */
-export async function dropSpace(id: string) { if (id === MAIN) throw new Error('最初のワークスペースは削除できません'); await shared.spaces.update(id, { deletedAt: Date.now() }) }
-export const reviveSpace = (id: string) => shared.spaces.where('id').equals(id).modify((s) => { delete s.deletedAt })
-export const droppedSpaces = async () => (await shared.spaces.toArray()).filter((s) => s.deletedAt)
-export async function eraseSpace(id: string) { if (id === MAIN || id === spaceId) return; await Dexie.delete(dbName(id)); await shared.spaces.delete(id) }
+export async function dropSpace(id: string) { if ((await listSpaces()).length < 2) throw new Error('最後の1つは削除できません'); await shared.spaces.put({ ...(await getSpace(id))!, deletedAt: Date.now() }) }
+export const reviveSpace = (id: string) => shared.spaces.where('id').equals(id).modify((s) => { delete s.deletedAt; delete s.only })
+export const droppedSpaces = async () => (await shared.spaces.toArray()).filter((s) => s.deletedAt && !s.erased)
+export async function eraseSpace(id: string) { if (id === spaceId) return; await Dexie.delete(dbName(id)); if (id === MAIN) await shared.spaces.put({ ...firstSpace(), deletedAt: 1, erased: true }); else await shared.spaces.delete(id) }
 
 /** 起動時の手入れ。開こうとしたワークスペースがなくなっていれば、最初のものに戻す */
 export async function tendSpaces(): Promise<void> {
   if (spaceId === MAIN) await shareSettings()
   if (!(await shared.spaces.get(MAIN))) await shared.spaces.put({ id: MAIN, name: 'マイワークスペース', color: 0, createdAt: 0 })
   await recoverSpaces((id) => within(id, async (d) => (await d.settings.get(INFO))?.value as { name?: string; color?: number } | undefined))
-  for (const s of await droppedSpaces()) if (s.deletedAt! < Date.now() - SPACE_DAYS * 86400_000) await eraseSpace(s.id)
   const me = await getSpace(spaceId)
-  if (!me || me.deletedAt) { remember(MAIN); location.hash = '#/'; location.reload() }
+  if (!me || me.deletedAt) { remember(((await listSpaces())[0] ?? (await createSpace({ name: firstSpace().name, color: 0 }))).id); location.hash = '#/'; location.reload() }
 }
 export interface SpaceStat { recordings: number; pages: number; waiting: number; sync: boolean }
 export const statOf = (id: string): Promise<SpaceStat> => within(id, async (d) => ({ recordings: await d.recordings.count(), pages: await d.pages.count(), waiting: (await pending(d)).recordings, sync: !!(await d.sync.get('config')) }))

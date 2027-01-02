@@ -4,7 +4,8 @@
  */
 import Dexie, { type EntityTable } from 'dexie'
 
-export interface Space { id: string; name: string; color: number; createdAt: number; /** ごみ箱に入れた時刻。30日後に消す */ deletedAt?: number }
+export interface Space { id: string; name: string; color: number; createdAt: number; /** ごみ箱に入れた時刻。30日後に消す */ deletedAt?: number; /** 中身まで消した（最初の1つだけが持つ） */ erased?: boolean
+  /** 同期: 保存先での名前 / この端末では同期しない / この端末からだけ外した */ cloud?: string; off?: boolean; only?: boolean }
 /** ワークスペースの一覧と、全体で共通の設定 */
 class Shared extends Dexie {
   spaces!: EntityTable<Space, 'id'>

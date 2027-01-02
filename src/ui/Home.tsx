@@ -4,9 +4,9 @@ import { useState } from 'react'
 import { db, type Page, type Recording } from '../db/schema'
 import { addPage, childrenOf, subtree } from '../db/ops'
 import { fmtDate, fmtDur } from '../lib/text'
-import { isDesk, isIOS, isStandalone, WIDE } from '../lib/device'
-import { SpaceButton, useSpaces } from './Spaces'
-import { Join } from './Sync'
+import { isIOS, isStandalone, WIDE } from '../lib/device'
+import { SpaceButton } from './Spaces'
+import { SyncCard } from './Sync'
 import { useWide } from './wide'
 import { BackupCard } from './Backup'
 import { go, mc, promptDlg } from './kit'
@@ -47,7 +47,7 @@ export const RecItem = ({ r, sub }: { r: Recording; sub?: string }) => (
 export const asrLabel = (r: Recording) => r.status === 'recording' ? '録音中' : ({ none: '未文字起こし', queued: '文字起こし待ち', running: `文字起こし中 ${Math.round((r.asrProgress ?? 0) * 100)}%`, done: '', error: '文字起こし失敗' })[r.asr]
 
 export function Home() {
-  const wide = useWide(WIDE), spaces = useSpaces(), [joining, setJoining] = useState(false)
+  const wide = useWide(WIDE)
   const d = useLiveQuery(async () => {
     const marks = await db.marks.count()
     const [pages, recs, todos] = await Promise.all([db.pages.toArray(), db.recordings.toArray(), db.nodes.where('type').equals('todo').filter((n) => !n.done).toArray()])
@@ -61,8 +61,7 @@ export function Home() {
       <header className="top"><h1 className="t" style={{ fontSize: 19, padding: 0 }}>{!wide && <SpaceButton compact />}</h1><a className="ib" href="#/settings" aria-label="設定"><Gear size={22} /></a></header>
       <main className="pad col home" style={{ gap: 30 }}>
         {isIOS && !isStandalone && <AddToHome />}
-        <BackupCard />
-        {isDesk && spaces.length === 1 && !d.pages.length && !d.recs.length && <section className="note col"><b>スマホのデータをこのパソコンで使うには</b><ol className="steps"><li>スマホのゼミログで、設定 &gt; 同期 を開き、使うワークスペースをオンにする</li><li>「別の端末をつなぐ」を押す</li><li>出てきたコードを、ここに入れる</li></ol><button className="btn pri" style={{ justifySelf: 'start' }} onClick={() => setJoining(true)}>コードを入れる</button><span className="tiny">バックアップの zip ファイルがあれば、この画面に落としても読み込めます。</span></section>}{joining && <Join onClose={() => setJoining(false)} />}
+        <SyncCard /><BackupCard />
         <section className="first">
           <div className="row" style={{ minHeight: 48 }}><h2 className="grow">研究テーマ</h2>{!!d.pages.length && <button className="btn sm" onClick={() => createPage(null)}><Plus size={17} />テーマ</button>}</div>
           {d.pages.length ? <Tree pages={d.pages} recs={d.recs} parent={null} /> : (
